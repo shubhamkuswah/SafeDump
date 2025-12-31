@@ -40,7 +40,9 @@ export const getBackups = (profileId) => {
 };
 export const createBackup = (profileId) => api.post('/api/backups', { profile_id: profileId });
 export const deleteBackup = (id) => api.delete(`/api/backups/${id}`);
-export const downloadBackup = (id) => api.get(`/api/backups/${id}/download`);
+export const downloadBackup = (id) => api.get(`/api/backups/${id}/download`, {
+  responseType: 'blob'  // Important for binary file download
+});
 export const updateBackupNotes = (id, notes) => api.patch(`/api/backups/${id}/notes`, notes, {
   headers: { 'Content-Type': 'application/json' },
   params: { notes }

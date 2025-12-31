@@ -122,16 +122,21 @@ function Backups() {
   const handleDownloadBackup = async (backup) => {
     try {
       const response = await downloadBackup(backup.id);
-      const { download_url, filename } = response.data;
       
-      // Open download URL in new tab
+      // Create blob from response data
+      const blob = new Blob([response.data]);
+      const url = window.URL.createObjectURL(blob);
+      
+      // Create download link and trigger download
       const link = document.createElement('a');
-      link.href = download_url;
-      link.download = filename;
-      link.target = '_blank';
+      link.href = url;
+      link.download = backup.file_path ? backup.file_path.split('/').pop() : `backup-${backup.id}.sql.gz`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      
+      // Clean up
+      window.URL.revokeObjectURL(url);
       
       setSuccess('Download started successfully');
     } catch (err) {

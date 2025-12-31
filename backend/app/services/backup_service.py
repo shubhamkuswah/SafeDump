@@ -61,11 +61,21 @@ class StorageService:
         """Generate a presigned URL for downloading a file (expires in 1 hour by default)"""
         try:
             from datetime import timedelta
+            import re
+            
+            # Generate presigned URL using internal endpoint
             url = self.client.presigned_get_object(
                 settings.MINIO_BUCKET,
                 object_name,
                 expires=timedelta(seconds=expires)
             )
+            
+            # Replace the host in the URL with the external URL
+            # Parse and replace: http://minio:9000 -> http://localhost:9010
+            pattern = r'(https?://)[^/]+(/.+)'
+            replacement = f'{settings.MINIO_EXTERNAL_URL}\\2'
+            url = re.sub(pattern, replacement, url)
+            
             return url
         except S3Error as e:
             raise Exception(f"Failed to generate download URL: {e}")

@@ -1,12 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List
 from datetime import datetime
+import io
 from app.database import get_db
 from app.models import User, Backup, BackupProfile, BackupStatus
 from app.schemas import BackupCreate, BackupResponse
 from app.auth import get_current_user
 from app.services.backup_service import backup_service
+from app.config import settings
 
 router = APIRouter()
 
@@ -115,7 +118,7 @@ async def download_backup(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Generate a presigned URL for downloading a backup"""
+    """Download a backup file by proxying through the API"""
     backup = db.query(Backup).join(BackupProfile).filter(
         Backup.id == backup_id,
         BackupProfile.user_id == current_user.id
@@ -131,10 +134,25 @@ async def download_backup(
         raise HTTPException(status_code=404, detail="Backup file not found")
     
     try:
-        url = backup_service.storage.get_presigned_url(backup.file_path)
-        return {"download_url": url, "filename": backup.file_path.split('/')[-1]}
+        # Download file from MinIO to memory
+        response = backup_service.storage.client.get_object(
+            settings.MINIO_BUCKET,
+            backup.file_path
+        )
+        
+        # Get filename from path
+        filename = backup.file_path.split('/')[-1]
+        
+        # Stream the file to the client
+        return StreamingResponse(
+            io.BytesIO(response.read()),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f"attachment; filename={filename}"
+            }
+        )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to generate download URL: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to download backup: {str(e)}")
 
 @router.patch("/{backup_id}/notes")
 async def update_backup_notes(
