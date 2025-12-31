@@ -28,7 +28,7 @@ function Register() {
   return (
     <div className="container" style={{ maxWidth: '400px', marginTop: '100px' }}>
       <div className="card">
-        <h1 style={{ textAlign: 'center' }}>🛡️ RestoreDB</h1>
+        <h1 style={{ textAlign: 'center' }}>🛡️ SafeDump</h1>
         <h2 style={{ textAlign: 'center', fontSize: '20px', marginBottom: '24px' }}>Register</h2>
         
         {error && <div className="error">{error}</div>}

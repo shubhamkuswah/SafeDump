@@ -9,7 +9,7 @@ function Navigation() {
     <nav className="nav">
       <div className="nav-content">
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <h2 style={{ margin: 0 }}>🛡️ RestoreDB</h2>
+          <h2 style={{ margin: 0 }}>🛡️ SafeDump</h2>
         </div>
         <ul className="nav-links">
           <li><Link to="/dashboard">Dashboard</Link></li>

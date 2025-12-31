@@ -2,13 +2,13 @@
 
 **Automated, verified database backups with painless restores — open-source and self-hosted.**
 
-RestoreDB is an opinionated backup & restore platform for small teams and startups who want **reliable database backups that actually restore**.
+SafeDump is an opinionated backup & restore platform for small teams and startups who want **reliable database backups that actually restore**.
 
-Backups are useless if you can't restore them. RestoreDB is built with a **restore-first mindset**.
+Backups are useless if you can't restore them. SafeDump is built with a **restore-first mindset**.
 
 ---
 
-## Why RestoreDB?
+## Why SafeDump?
 
 Most teams:
 
@@ -17,7 +17,7 @@ Most teams:
 - Have no alerts when backups fail
 - Misconfigure retention and storage
 
-RestoreDB solves this by providing:
+SafeDump solves this by providing:
 
 - Automated backups with sane defaults
 - Easy, explicit restores
@@ -25,7 +25,7 @@ RestoreDB solves this by providing:
 - Retention policies
 - Failure alerts
 
-> If your database disappeared right now, RestoreDB helps you restore it in minutes — not hours.
+> If your database disappeared right now, SafeDump helps you restore it in minutes — not hours.
 
 ---
 
@@ -190,4 +190,4 @@ MIT License. Free to use, modify, and distribute.
 
 > Backups that don't restore are just expensive lies.
 >
-> RestoreDB exists to fix that.
+> SafeDump exists to fix that.

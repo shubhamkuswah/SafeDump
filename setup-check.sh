@@ -1,6 +1,6 @@
 #!/bin/bash
 
-echo "🛡️  RestoreDB - Setup Verification"
+echo "🛡️  SafeDump - Setup Verification"
 echo "=================================="
 echo ""
 

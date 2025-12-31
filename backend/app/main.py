@@ -7,7 +7,7 @@ from app.routers import auth, backups, profiles, restores
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
-    title="RestoreDB API",
+    title="SafeDump API",
     description="Database backup and restore platform",
     version="0.1.0"
 )
@@ -30,7 +30,7 @@ app.include_router(restores.router, prefix="/api/restores", tags=["Restores"])
 @app.get("/")
 async def root():
     return {
-        "message": "RestoreDB API",
+        "message": "SafeDump API",
         "version": "0.1.0",
         "docs": "/docs"
     }
