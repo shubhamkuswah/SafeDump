@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { getProfiles, createProfile, deleteProfile } from '../api';
+import { getProfiles, createProfile, deleteProfile, testConnection, cloneProfile, pauseSchedule, resumeSchedule } from '../api';
 import api from '../api';
 
 function Profiles() {
@@ -10,6 +10,8 @@ function Profiles() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [scheduleType, setScheduleType] = useState('manual');
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [connectionTestResult, setConnectionTestResult] = useState(null);
   
   const [formData, setFormData] = useState({
     name: '',
@@ -65,6 +67,23 @@ function Profiles() {
     }
   };
 
+  const handleTestConnection = async () => {
+    setTestingConnection(true);
+    setConnectionTestResult(null);
+    
+    try {
+      const response = await testConnection(formData);
+      setConnectionTestResult(response.data);
+    } catch (err) {
+      setConnectionTestResult({
+        success: false,
+        message: err.response?.data?.detail || 'Connection test failed'
+      });
+    } finally {
+      setTestingConnection(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -81,6 +100,7 @@ function Profiles() {
       setShowForm(false);
       setEditingProfile(null);
       setScheduleType('manual');
+      setConnectionTestResult(null);
       loadProfiles();
       setFormData({
         name: '',
@@ -120,6 +140,7 @@ function Profiles() {
     setShowForm(false);
     setEditingProfile(null);
     setScheduleType('manual');
+    setConnectionTestResult(null);
     setFormData({
       name: '',
       database_type: 'postgresql',
@@ -142,6 +163,31 @@ function Profiles() {
       loadProfiles();
     } catch (err) {
       setError('Failed to delete profile');
+    }
+  };
+
+  const handleClone = async (id) => {
+    try {
+      await cloneProfile(id);
+      setSuccess('Profile cloned successfully');
+      loadProfiles();
+    } catch (err) {
+      setError('Failed to clone profile');
+    }
+  };
+
+  const handlePauseResume = async (id, isPaused) => {
+    try {
+      if (isPaused) {
+        await resumeSchedule(id);
+        setSuccess('Schedule resumed successfully');
+      } else {
+        await pauseSchedule(id);
+        setSuccess('Schedule paused successfully');
+      }
+      loadProfiles();
+    } catch (err) {
+      setError(`Failed to ${isPaused ? 'resume' : 'pause'} schedule`);
     }
   };
 
@@ -246,6 +292,44 @@ function Profiles() {
               </div>
             </div>
 
+            {/* Test Connection Section */}
+            <div style={{ 
+              backgroundColor: '#f8f9fa', 
+              padding: '15px', 
+              borderRadius: '4px', 
+              marginBottom: '20px',
+              border: '1px solid #dee2e6'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleTestConnection}
+                  disabled={testingConnection || !formData.host || !formData.username || !formData.password}
+                  style={{ flex: 0 }}
+                >
+                  {testingConnection ? 'Testing...' : '🔌 Test Connection'}
+                </button>
+                
+                {connectionTestResult && (
+                  <div style={{
+                    padding: '8px 12px',
+                    borderRadius: '4px',
+                    backgroundColor: connectionTestResult.success ? '#d4edda' : '#f8d7da',
+                    border: `1px solid ${connectionTestResult.success ? '#c3e6cb' : '#f5c6cb'}`,
+                    color: connectionTestResult.success ? '#155724' : '#721c24',
+                    flex: 1,
+                    fontSize: '14px'
+                  }}>
+                    {connectionTestResult.success ? '✓' : '✗'} {connectionTestResult.message}
+                  </div>
+                )}
+              </div>
+              <small style={{ color: '#6c757d', marginTop: '8px', display: 'block' }}>
+                Test the connection before saving to ensure credentials are correct
+              </small>
+            </div>
+
             <div className="form-group">
               <label>Backup Schedule</label>
               <select
@@ -337,14 +421,24 @@ function Profiles() {
                       const type = detectScheduleType(profile.schedule_cron);
                       const preset = schedulePresets[type];
                       return (
-                        <div>
-                          <span style={{ color: '#10b981', fontWeight: '500' }}>
-                            {preset.label}
-                          </span>
-                          <br />
-                          <span style={{ color: '#6b7280', fontFamily: 'monospace', fontSize: '11px' }}>
-                            {profile.schedule_cron}
-                          </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <div>
+                            <span style={{ color: profile.is_paused ? '#dc3545' : '#10b981', fontWeight: '500' }}>
+                              {profile.is_paused ? '⏸️ Paused' : preset.label}
+                            </span>
+                            <br />
+                            <span style={{ color: '#6b7280', fontFamily: 'monospace', fontSize: '11px' }}>
+                              {profile.schedule_cron}
+                            </span>
+                          </div>
+                          <button
+                            className={`btn ${profile.is_paused ? 'btn-success' : 'btn-warning'}`}
+                            onClick={() => handlePauseResume(profile.id, profile.is_paused)}
+                            style={{ padding: '4px 8px', fontSize: '12px' }}
+                            title={profile.is_paused ? 'Resume schedule' : 'Pause schedule'}
+                          >
+                            {profile.is_paused ? '▶️' : '⏸️'}
+                          </button>
                         </div>
                       );
                     })()}
@@ -360,6 +454,14 @@ function Profiles() {
                         style={{ padding: '6px 12px' }}
                       >
                         Edit
+                      </button>
+                      <button
+                        className="btn btn-secondary"
+                        onClick={() => handleClone(profile.id)}
+                        style={{ padding: '6px 12px' }}
+                        title="Clone this profile"
+                      >
+                        📋 Clone
                       </button>
                       <button
                         className="btn btn-danger"

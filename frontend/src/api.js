@@ -28,6 +28,10 @@ export const login = (username, password) => {
 export const getProfiles = () => api.get('/api/profiles');
 export const createProfile = (data) => api.post('/api/profiles', data);
 export const deleteProfile = (id) => api.delete(`/api/profiles/${id}`);
+export const testConnection = (data) => api.post('/api/profiles/test-connection', data);
+export const cloneProfile = (id) => api.post(`/api/profiles/${id}/clone`);
+export const pauseSchedule = (id) => api.post(`/api/profiles/${id}/pause`);
+export const resumeSchedule = (id) => api.post(`/api/profiles/${id}/resume`);
 
 // Backups
 export const getBackups = (profileId) => {
@@ -40,5 +44,8 @@ export const deleteBackup = (id) => api.delete(`/api/backups/${id}`);
 // Restores
 export const getRestores = () => api.get('/api/restores');
 export const createRestore = (data) => api.post('/api/restores', data);
+
+// Dashboard
+export const getDashboardStats = () => api.get('/api/dashboard/stats');
 
 export default api;

@@ -16,12 +16,13 @@ class SchedulerService:
         logger.info("Scheduler service started")
     
     def load_scheduled_backups(self):
-        """Load all profiles with cron schedules and register them"""
+        """Load all profiles with cron schedules and register them (excluding paused ones)"""
         db = SessionLocal()
         try:
             profiles = db.query(BackupProfile).filter(
                 BackupProfile.schedule_cron.isnot(None),
-                BackupProfile.schedule_cron != ""
+                BackupProfile.schedule_cron != "",
+                BackupProfile.is_paused == False  # Only load non-paused profiles
             ).all()
             
             for profile in profiles:

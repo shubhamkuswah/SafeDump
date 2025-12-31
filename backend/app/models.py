@@ -57,6 +57,7 @@ class BackupProfile(Base):
     retention_days = Column(Integer, default=30)
     compression = Column(Boolean, default=True)
     encryption = Column(Boolean, default=False)
+    is_paused = Column(Boolean, default=False)  # Pause scheduled backups
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     

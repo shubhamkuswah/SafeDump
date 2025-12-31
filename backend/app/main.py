@@ -2,10 +2,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from app.database import engine, Base
-from app.routers import auth, backups, profiles, restores
+from app.routers import auth, backups, profiles, restores, dashboard
+from app.migrations import run_migrations
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
+
+# Run migrations
+run_migrations()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -38,6 +42,7 @@ app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(profiles.router, prefix="/api/profiles", tags=["Backup Profiles"])
 app.include_router(backups.router, prefix="/api/backups", tags=["Backups"])
 app.include_router(restores.router, prefix="/api/restores", tags=["Restores"])
+app.include_router(dashboard.router, prefix="/api/dashboard", tags=["Dashboard"])
 
 @app.get("/")
 async def root():

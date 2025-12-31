@@ -85,6 +85,7 @@ class BackupProfileResponse(BaseModel):
     retention_days: int
     compression: bool
     encryption: bool
+    is_paused: bool
     created_at: datetime
     updated_at: datetime
     
