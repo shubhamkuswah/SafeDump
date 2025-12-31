@@ -33,14 +33,11 @@ function Restores() {
       FAILED: '#ef4444'
     };
     return (
-      <span style={{
-        padding: '4px 8px',
-        borderRadius: '4px',
-        backgroundColor: statusColors[status] || '#6b7280',
-        color: 'white',
-        fontSize: '12px',
-        fontWeight: 'bold'
-      }}>
+      <span className={`badge badge-${
+        status === 'COMPLETED' ? 'success' :
+        status === 'FAILED' ? 'danger' :
+        status === 'IN_PROGRESS' ? 'warning' : 'info'
+      }`}>
         {status}
       </span>
     );
@@ -57,53 +54,100 @@ function Restores() {
 
   return (
     <div className="container">
-      <div className="header">
-        <h1>Restore History</h1>
-      </div>
+      <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        🔄 Restore History
+      </h1>
 
-      {error && <div className="alert alert-error">{error}</div>}
+      {error && <div className="error">{error}</div>}
 
       {restores.length === 0 ? (
         <div className="card">
-          <p>No restore operations found. Start a restore from the Backups page.</p>
+          <div className="empty-state">
+            <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>🔄</div>
+            <h3>No restore operations found</h3>
+            <p>Start a restore from the Backups page</p>
+          </div>
         </div>
       ) : (
         <div className="card">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Backup ID</th>
-                <th>Target Host</th>
-                <th>Target Database</th>
-                <th>Status</th>
-                <th>Created</th>
-                <th>Completed</th>
-                <th>Error</th>
-              </tr>
-            </thead>
-            <tbody>
-              {restores.map((restore) => (
-                <tr key={restore.id}>
-                  <td>{restore.id}</td>
-                  <td>{restore.backup_id}</td>
-                  <td>{restore.target_host}:{restore.target_port}</td>
-                  <td>{restore.target_database}</td>
-                  <td>{getStatusBadge(restore.status)}</td>
-                  <td>{formatDate(restore.created_at)}</td>
-                  <td>{formatDate(restore.completed_at)}</td>
-                  <td style={{ color: restore.error_message ? '#ef4444' : 'inherit' }}>
-                    {restore.error_message || '-'}
-                  </td>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Backup ID</th>
+                  <th>Target Host</th>
+                  <th>Target Database</th>
+                  <th>Status</th>
+                  <th>Created</th>
+                  <th>Completed</th>
+                  <th style={{ minWidth: '250px', maxWidth: '400px' }}>Error</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {restores.map((restore) => (
+                  <tr key={restore.id}>
+                    <td><strong>#{restore.id}</strong></td>
+                    <td>Backup #{restore.backup_id}</td>
+                    <td>{restore.target_host}:{restore.target_port}</td>
+                    <td><strong>{restore.target_database}</strong></td>
+                    <td>
+                      <span className={`badge badge-${
+                        restore.status === 'COMPLETED' ? 'success' :
+                        restore.status === 'FAILED' ? 'danger' :
+                        restore.status === 'IN_PROGRESS' ? 'warning' : 'info'
+                      }`}>
+                        {restore.status === 'COMPLETED' ? '✓' : restore.status === 'FAILED' ? '✗' : '⏳'} {restore.status}
+                      </span>
+                    </td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{formatDate(restore.created_at)}</td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{formatDate(restore.completed_at)}</td>
+                    <td style={{ 
+                      color: restore.error_message ? '#ef4444' : 'var(--text-secondary)',
+                      maxWidth: '400px',
+                      wordWrap: 'break-word',
+                      whiteSpace: 'normal',
+                      fontSize: '0.85rem',
+                      lineHeight: '1.4'
+                    }}>
+                      {restore.error_message ? (
+                        <details style={{ cursor: 'pointer' }}>
+                          <summary style={{ fontWeight: 600, marginBottom: '0.25rem' }}>
+                            ⚠️ Error Details
+                          </summary>
+                          <div style={{ 
+                            marginTop: '0.5rem',
+                            padding: '0.75rem',
+                            background: 'rgba(239, 68, 68, 0.1)',
+                            borderRadius: '8px',
+                            border: '1px solid rgba(239, 68, 68, 0.3)'
+                          }}>
+                            {restore.error_message}
+                          </div>
+                        </details>
+                      ) : (
+                        <span style={{ color: 'var(--text-secondary)' }}>-</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      <div style={{ marginTop: '20px', color: '#6b7280', fontSize: '14px' }}>
-        Auto-refreshing every 5 seconds...
+      <div style={{ 
+        marginTop: '1.5rem', 
+        padding: '1rem',
+        background: 'rgba(255, 255, 255, 0.9)',
+        borderRadius: '12px',
+        textAlign: 'center',
+        color: 'var(--text-secondary)',
+        fontSize: '0.9rem',
+        fontWeight: 500
+      }}>
+        🔄 Auto-refreshing every 5 seconds...
       </div>
     </div>
   );

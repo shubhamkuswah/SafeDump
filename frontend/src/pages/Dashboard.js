@@ -60,58 +60,70 @@ function Dashboard() {
 
   return (
     <div className="container">
-      <h1>Dashboard</h1>
+      <h1>📊 Dashboard</h1>
       
       {/* Stats Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '20px', marginBottom: '30px' }}>
-        <div className="card">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '24px', marginBottom: '32px' }}>
+        <div className="card stat-card">
+          <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>💼</div>
           <h3>Backup Profiles</h3>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#007bff' }}>
+          <div className="stat-value">
             {stats?.total_profiles || 0}
           </div>
         </div>
         
-        <div className="card">
+        <div className="card stat-card">
+          <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>📦</div>
           <h3>Total Backups</h3>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#6c757d' }}>
+          <div className="stat-value">
             {stats?.total_backups || 0}
           </div>
-          <small style={{ color: '#28a745' }}>
+          <small style={{ color: 'var(--success-color)', fontWeight: 600, fontSize: '0.9rem' }}>
             ✓ {stats?.completed_backups || 0} completed
           </small>
         </div>
         
-        <div className="card">
+        <div className="card stat-card">
+          <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>💾</div>
           <h3>Storage Used</h3>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#17a2b8' }}>
+          <div className="stat-value" style={{ fontSize: '2rem' }}>
             {formatBytes(stats?.total_storage_bytes || 0)}
           </div>
         </div>
         
-        <div className="card">
+        <div className="card stat-card">
+          <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>📈</div>
           <h3>Success Rate</h3>
-          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#28a745' }}>
+          <div className="stat-value">
             {stats?.success_rate || 0}%
           </div>
-          <small style={{ color: '#6c757d' }}>Last 30 days</small>
+          <small style={{ color: 'var(--text-secondary)', fontWeight: 600, fontSize: '0.9rem' }}>
+            Last 30 days
+          </small>
         </div>
       </div>
 
       {/* Recent Failures Alert */}
       {stats?.recent_failures && stats.recent_failures.length > 0 && (
         <div style={{ 
-          backgroundColor: '#f8d7da', 
-          border: '1px solid #f5c6cb', 
-          borderRadius: '4px', 
-          padding: '15px', 
-          marginBottom: '20px',
-          color: '#721c24'
+          background: 'linear-gradient(135deg, #ffe6e6 0%, #ffcccc 100%)',
+          border: '2px solid #ef4444',
+          borderRadius: '16px',
+          padding: '1.5rem',
+          marginBottom: '2rem',
+          color: '#c41e3a',
+          boxShadow: 'var(--shadow-md)'
         }}>
-          <h3 style={{ marginTop: 0, fontSize: '18px' }}>⚠️ Recent Failures ({stats.recent_failures.length})</h3>
-          <ul style={{ marginBottom: 0 }}>
+          <h3 style={{ marginTop: 0, fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            ⚠️ Recent Failures ({stats.recent_failures.length})
+          </h3>
+          <ul style={{ marginBottom: 0, paddingLeft: '1.5rem' }}>
             {stats.recent_failures.slice(0, 3).map(failure => (
-              <li key={failure.id}>
-                Profile {failure.profile_id} - {failure.error} ({new Date(failure.created_at).toLocaleString()})
+              <li key={failure.id} style={{ marginBottom: '0.5rem', fontSize: '0.95rem' }}>
+                <strong>Profile {failure.profile_id}</strong> - {failure.error} 
+                <span style={{ color: '#999', fontSize: '0.85rem', marginLeft: '0.5rem' }}>
+                  ({new Date(failure.created_at).toLocaleString()})
+                </span>
               </li>
             ))}
           </ul>
@@ -120,77 +132,83 @@ function Dashboard() {
 
       {/* Next Scheduled Backups */}
       {stats?.next_scheduled_backups && stats.next_scheduled_backups.length > 0 && (
-        <div className="card" style={{ marginBottom: '20px' }}>
-          <h2>Next Scheduled Backups</h2>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Profile</th>
-                <th>Next Run</th>
-                <th>Countdown</th>
-              </tr>
-            </thead>
-            <tbody>
-              {stats.next_scheduled_backups.map(job => (
-                <tr key={job.profile_id}>
-                  <td><strong>{job.profile_name}</strong></td>
-                  <td>{new Date(job.next_run).toLocaleString()}</td>
-                  <td>
-                    <span style={{ 
-                      backgroundColor: '#e7f3ff', 
-                      padding: '4px 8px', 
-                      borderRadius: '4px',
-                      color: '#004085',
-                      fontWeight: 'bold'
-                    }}>
-                      {formatNextRun(job.next_run)}
-                    </span>
-                  </td>
+        <div className="card" style={{ marginBottom: '2rem' }}>
+          <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            ⏰ Next Scheduled Backups
+          </h2>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Profile</th>
+                  <th>Next Run</th>
+                  <th>Countdown</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {stats.next_scheduled_backups.map(job => (
+                  <tr key={job.profile_id}>
+                    <td><strong>{job.profile_name}</strong></td>
+                    <td>{new Date(job.next_run).toLocaleString()}</td>
+                    <td>
+                      <span className="badge badge-info" style={{ 
+                        fontSize: '0.9rem',
+                        padding: '0.5rem 1rem'
+                      }}>
+                        ⏱️ {formatNextRun(job.next_run)}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       <div className="card">
-        <h2>Recent Backups</h2>
+        <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          📋 Recent Backups
+        </h2>
         {recentBackups.length === 0 ? (
           <div className="empty-state">
+            <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>📦</div>
             <h3>No backups yet</h3>
             <p>Create a backup profile and run your first backup</p>
           </div>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Profile ID</th>
-                <th>Status</th>
-                <th>Size</th>
-                <th>Created</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recentBackups.map(backup => (
-                <tr key={backup.id}>
-                  <td>{backup.id}</td>
-                  <td>{backup.profile_id}</td>
-                  <td>
-                    <span className={`badge badge-${
-                      backup.status === 'completed' ? 'success' :
-                      backup.status === 'failed' ? 'danger' :
-                      backup.status === 'in_progress' ? 'warning' : 'info'
-                    }`}>
-                      {backup.status}
-                    </span>
-                  </td>
-                  <td>{backup.file_size ? `${(backup.file_size / 1024 / 1024).toFixed(2)} MB` : '-'}</td>
-                  <td>{new Date(backup.created_at).toLocaleString()}</td>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Profile ID</th>
+                  <th>Status</th>
+                  <th>Size</th>
+                  <th>Created</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {recentBackups.map(backup => (
+                  <tr key={backup.id}>
+                    <td><strong>#{backup.id}</strong></td>
+                    <td>Profile {backup.profile_id}</td>
+                    <td>
+                      <span className={`badge badge-${
+                        backup.status === 'completed' ? 'success' :
+                        backup.status === 'failed' ? 'danger' :
+                        backup.status === 'in_progress' ? 'warning' : 'info'
+                      }`}>
+                        {backup.status === 'completed' ? '✓' : backup.status === 'failed' ? '✗' : '⏳'} {backup.status}
+                      </span>
+                    </td>
+                    <td><strong>{backup.file_size ? `${(backup.file_size / 1024 / 1024).toFixed(2)} MB` : '-'}</strong></td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{new Date(backup.created_at).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>
