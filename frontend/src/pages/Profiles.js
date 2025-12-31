@@ -9,6 +9,7 @@ function Profiles() {
   const [editingProfile, setEditingProfile] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [scheduleType, setScheduleType] = useState('manual');
   
   const [formData, setFormData] = useState({
     name: '',
@@ -18,12 +19,40 @@ function Profiles() {
     database_name: '',
     username: '',
     password: '',
+    schedule_cron: '',
     retention_days: 30,
   });
+
+  const schedulePresets = {
+    'manual': { label: 'Manual Only', cron: '' },
+    'hourly': { label: 'Hourly', cron: '0 * * * *' },
+    'every_6h': { label: 'Every 6 Hours', cron: '0 */6 * * *' },
+    'every_12h': { label: 'Every 12 Hours', cron: '0 */12 * * *' },
+    'daily_2am': { label: 'Daily at 2 AM', cron: '0 2 * * *' },
+    'daily_midnight': { label: 'Daily at Midnight', cron: '0 0 * * *' },
+    'weekly': { label: 'Weekly (Sunday 2 AM)', cron: '0 2 * * 0' },
+    'monthly': { label: 'Monthly (1st day, 2 AM)', cron: '0 2 1 * *' },
+    'custom': { label: 'Custom Expression', cron: null }
+  };
 
   useEffect(() => {
     loadProfiles();
   }, []);
+
+  const detectScheduleType = (cronExpression) => {
+    if (!cronExpression) return 'manual';
+    for (const [key, preset] of Object.entries(schedulePresets)) {
+      if (preset.cron === cronExpression) return key;
+    }
+    return 'custom';
+  };
+
+  const handleScheduleTypeChange = (type) => {
+    setScheduleType(type);
+    if (type !== 'custom') {
+      setFormData({ ...formData, schedule_cron: schedulePresets[type].cron });
+    }
+  };
 
   const loadProfiles = async () => {
     try {
@@ -51,6 +80,7 @@ function Profiles() {
       }
       setShowForm(false);
       setEditingProfile(null);
+      setScheduleType('manual');
       loadProfiles();
       setFormData({
         name: '',
@@ -60,6 +90,7 @@ function Profiles() {
         database_name: '',
         username: '',
         password: '',
+        schedule_cron: '',
         retention_days: 30,
       });
     } catch (err) {
@@ -69,6 +100,8 @@ function Profiles() {
 
   const handleEdit = (profile) => {
     setEditingProfile(profile);
+    const detectedType = detectScheduleType(profile.schedule_cron);
+    setScheduleType(detectedType);
     setFormData({
       name: profile.name,
       database_type: profile.database_type,
@@ -77,6 +110,7 @@ function Profiles() {
       database_name: profile.database_name,
       username: profile.username,
       password: '', // Don't populate password for security
+      schedule_cron: profile.schedule_cron || '',
       retention_days: profile.retention_days,
     });
     setShowForm(true);
@@ -85,6 +119,7 @@ function Profiles() {
   const handleCancelEdit = () => {
     setShowForm(false);
     setEditingProfile(null);
+    setScheduleType('manual');
     setFormData({
       name: '',
       database_type: 'postgresql',
@@ -93,6 +128,7 @@ function Profiles() {
       database_name: '',
       username: '',
       password: '',
+      schedule_cron: '',
       retention_days: 30,
     });
   };
@@ -211,13 +247,53 @@ function Profiles() {
             </div>
 
             <div className="form-group">
-              <label>Retention Days</label>
-              <input
-                type="number"
+              <label>Backup Schedule</label>
+              <select
+                value={scheduleType}
+                onChange={(e) => handleScheduleTypeChange(e.target.value)}
+              >
+                {Object.entries(schedulePresets).map(([key, preset]) => (
+                  <option key={key} value={key}>{preset.label}</option>
+                ))}
+              </select>
+              
+              {scheduleType === 'custom' && (
+                <div style={{ marginTop: '8px' }}>
+                  <input
+                    type="text"
+                    value={formData.schedule_cron}
+                    onChange={(e) => setFormData({ ...formData, schedule_cron: e.target.value })}
+                    placeholder="Enter cron expression (e.g., 0 2 * * *)"
+                    style={{ width: '100%' }}
+                  />
+                  <small style={{ color: '#6b7280', fontSize: '12px', marginTop: '4px', display: 'block' }}>
+                    Format: <code>minute hour day month weekday</code> - 
+                    Example: <code>0 2 * * *</code> = daily at 2 AM
+                  </small>
+                </div>
+              )}
+              
+              {scheduleType !== 'manual' && scheduleType !== 'custom' && (
+                <small style={{ color: '#6b7280', fontSize: '12px', marginTop: '4px', display: 'block' }}>
+                  Cron: <code>{schedulePresets[scheduleType].cron}</code>
+                </small>
+              )}
+            </div>
+
+            <div className="form-group">
+              <label>Retention Policy</label>
+              <select
                 value={formData.retention_days}
                 onChange={(e) => setFormData({ ...formData, retention_days: parseInt(e.target.value) })}
                 required
-              />
+              >
+                <option value="0">Keep Forever</option>
+                <option value="7">7 Days (1 Week)</option>
+                <option value="30">30 Days (1 Month)</option>
+                <option value="90">90 Days (3 Months)</option>
+                <option value="180">180 Days (6 Months)</option>
+                <option value="365">365 Days (1 Year)</option>
+              </select>
             </div>
 
             <button type="submit" className="btn btn-primary">
@@ -241,6 +317,7 @@ function Profiles() {
                 <th>Type</th>
                 <th>Host</th>
                 <th>Database</th>
+                <th>Schedule</th>
                 <th>Retention</th>
                 <th>Actions</th>
               </tr>
@@ -252,7 +329,29 @@ function Profiles() {
                   <td>{profile.database_type}</td>
                   <td>{profile.host}:{profile.port}</td>
                   <td>{profile.database_name}</td>
-                  <td>{profile.retention_days} days</td>
+                  <td>
+                    {(() => {
+                      if (!profile.schedule_cron) {
+                        return <span style={{ color: '#6b7280' }}>Manual only</span>;
+                      }
+                      const type = detectScheduleType(profile.schedule_cron);
+                      const preset = schedulePresets[type];
+                      return (
+                        <div>
+                          <span style={{ color: '#10b981', fontWeight: '500' }}>
+                            {preset.label}
+                          </span>
+                          <br />
+                          <span style={{ color: '#6b7280', fontFamily: 'monospace', fontSize: '11px' }}>
+                            {profile.schedule_cron}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </td>
+                  <td>
+                    {profile.retention_days === 0 ? 'Keep Forever' : `${profile.retention_days} days`}
+                  </td>
                   <td>
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <button

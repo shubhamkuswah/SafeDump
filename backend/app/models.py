@@ -21,6 +21,15 @@ class RestoreStatus(str, enum.Enum):
     COMPLETED = "completed"
     FAILED = "failed"
 
+class RetentionPolicy(int, enum.Enum):
+    """Fixed retention policy options"""
+    KEEP_FOREVER = 0  # Never delete
+    DAYS_7 = 7
+    DAYS_30 = 30
+    DAYS_90 = 90
+    DAYS_180 = 180
+    DAYS_365 = 365
+
 class User(Base):
     __tablename__ = "users"
     

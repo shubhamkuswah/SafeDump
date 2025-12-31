@@ -14,6 +14,8 @@ async def create_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    from app.services.scheduler_service import scheduler_service
+    
     encrypted_pwd = encrypt_password(profile_data.password)
     
     db_profile = BackupProfile(
@@ -33,6 +35,11 @@ async def create_profile(
     db.add(db_profile)
     db.commit()
     db.refresh(db_profile)
+    
+    # Schedule backup if cron is provided
+    if db_profile.schedule_cron:
+        scheduler_service.add_scheduled_backup(db_profile.id, db_profile.schedule_cron)
+    
     return db_profile
 
 @router.get("/", response_model=List[BackupProfileResponse])
@@ -66,6 +73,8 @@ async def update_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    from app.services.scheduler_service import scheduler_service
+    
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
         BackupProfile.user_id == current_user.id
@@ -85,6 +94,14 @@ async def update_profile(
     
     db.commit()
     db.refresh(profile)
+    
+    # Update scheduled backup if cron changed
+    if "schedule_cron" in update_data:
+        if profile.schedule_cron:
+            scheduler_service.add_scheduled_backup(profile.id, profile.schedule_cron)
+        else:
+            scheduler_service.remove_scheduled_backup(profile.id)
+    
     return profile
 
 @router.delete("/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -93,10 +110,22 @@ async def delete_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    from app.services.scheduler_service import scheduler_service
+    
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
         BackupProfile.user_id == current_user.id
     ).first()
+    
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    
+    # Remove scheduled backup
+    scheduler_service.remove_scheduled_backup(profile_id)
+    
+    db.delete(profile)
+    db.commit()
+    return None
     
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")

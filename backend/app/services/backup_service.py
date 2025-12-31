@@ -149,6 +149,34 @@ class BackupService:
         
         if result.returncode != 0:
             raise Exception(f"mysqldump failed: {result.stderr}")
+    
+    def create_backup_sync(self, db, backup, profile):
+        """
+        Synchronous backup creation for scheduler (updates backup record directly)
+        """
+        from app.models import BackupStatus
+        
+        try:
+            backup.status = BackupStatus.IN_PROGRESS
+            backup.started_at = datetime.utcnow()
+            db.commit()
+            
+            # Perform backup
+            file_path, file_size = self.create_backup(profile, backup.id)
+            
+            # Update backup record
+            backup.status = BackupStatus.COMPLETED
+            backup.file_path = file_path
+            backup.file_size = file_size
+            backup.completed_at = datetime.utcnow()
+            db.commit()
+            
+        except Exception as e:
+            backup.status = BackupStatus.FAILED
+            backup.error_message = str(e)
+            backup.completed_at = datetime.utcnow()
+            db.commit()
+            raise
 
 
 storage_service = StorageService()

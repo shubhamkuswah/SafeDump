@@ -1,15 +1,27 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 from app.database import engine, Base
 from app.routers import auth, backups, profiles, restores
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: Initialize scheduler
+    from app.services.scheduler_service import scheduler_service
+    scheduler_service.load_scheduled_backups()
+    scheduler_service.start_retention_cleanup_job()
+    yield
+    # Shutdown: Stop scheduler
+    scheduler_service.shutdown()
+
 app = FastAPI(
     title="SafeDump API",
     description="Database backup and restore platform",
-    version="0.1.0"
+    version="0.1.0",
+    lifespan=lifespan
 )
 
 # Configure CORS
