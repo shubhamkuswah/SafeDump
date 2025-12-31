@@ -1,0 +1,44 @@
+import axios from 'axios';
+
+const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
+
+const api = axios.create({
+  baseURL: API_URL,
+});
+
+// Add token to requests
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Auth
+export const register = (data) => api.post('/api/auth/register', data);
+export const login = (username, password) => {
+  const formData = new FormData();
+  formData.append('username', username);
+  formData.append('password', password);
+  return api.post('/api/auth/login', formData);
+};
+
+// Profiles
+export const getProfiles = () => api.get('/api/profiles');
+export const createProfile = (data) => api.post('/api/profiles', data);
+export const deleteProfile = (id) => api.delete(`/api/profiles/${id}`);
+
+// Backups
+export const getBackups = (profileId) => {
+  const params = profileId ? { profile_id: profileId } : {};
+  return api.get('/api/backups', { params });
+};
+export const createBackup = (profileId) => api.post('/api/backups', { profile_id: profileId });
+export const deleteBackup = (id) => api.delete(`/api/backups/${id}`);
+
+// Restores
+export const getRestores = () => api.get('/api/restores');
+export const createRestore = (data) => api.post('/api/restores', data);
+
+export default api;
