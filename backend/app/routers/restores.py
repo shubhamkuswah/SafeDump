@@ -4,7 +4,7 @@ from typing import List
 from datetime import datetime
 from app.database import get_db
 from app.models import User, Backup, BackupProfile, Restore, RestoreStatus
-from app.schemas import RestoreCreate, RestoreResponse
+from app.schemas import RestoreCreate, RestoreResponse, PaginatedResponse
 from app.auth import get_current_user
 from app.services.restore_service import restore_service
 
@@ -99,13 +99,15 @@ async def create_restore(
     
     return db_restore
 
-@router.get("/", response_model=List[RestoreResponse])
+@router.get("/", response_model=PaginatedResponse[RestoreResponse])
 async def list_restores(
     backup_id: int = None,
+    limit: int = 25,
+    offset: int = 0,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """List all restores, optionally filtered by backup"""
+    """List all restores with pagination, optionally filtered by backup"""
     query = db.query(Restore).join(Backup).join(BackupProfile).filter(
         BackupProfile.user_id == current_user.id
     )
@@ -113,8 +115,21 @@ async def list_restores(
     if backup_id:
         query = query.filter(Restore.backup_id == backup_id)
     
-    restores = query.order_by(Restore.created_at.desc()).all()
-    return restores
+    # Get total count
+    total = query.count()
+    
+    # Apply pagination
+    restores = query.order_by(Restore.created_at.desc()).limit(limit).offset(offset).all()
+    
+    # Convert to Pydantic models for proper serialization
+    restore_responses = [RestoreResponse.model_validate(restore) for restore in restores]
+    
+    return PaginatedResponse(
+        items=restore_responses,
+        total=total,
+        limit=limit,
+        offset=offset
+    )
 
 @router.get("/{restore_id}", response_model=RestoreResponse)
 async def get_restore(

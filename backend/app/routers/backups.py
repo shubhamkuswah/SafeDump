@@ -6,7 +6,7 @@ from datetime import datetime
 import io
 from app.database import get_db
 from app.models import User, Backup, BackupProfile, BackupStatus
-from app.schemas import BackupCreate, BackupResponse
+from app.schemas import BackupCreate, BackupResponse, PaginatedResponse
 from app.auth import get_current_user
 from app.services.backup_service import backup_service
 from app.config import settings
@@ -78,13 +78,15 @@ async def create_backup(
     
     return db_backup
 
-@router.get("/", response_model=List[BackupResponse])
+@router.get("/", response_model=PaginatedResponse[BackupResponse])
 async def list_backups(
     profile_id: int = None,
+    limit: int = 25,
+    offset: int = 0,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """List all backups, optionally filtered by profile"""
+    """List all backups with pagination, optionally filtered by profile"""
     query = db.query(Backup).join(BackupProfile).filter(
         BackupProfile.user_id == current_user.id
     )
@@ -92,8 +94,21 @@ async def list_backups(
     if profile_id:
         query = query.filter(Backup.profile_id == profile_id)
     
-    backups = query.order_by(Backup.created_at.desc()).all()
-    return backups
+    # Get total count
+    total = query.count()
+    
+    # Apply pagination
+    backups = query.order_by(Backup.created_at.desc()).limit(limit).offset(offset).all()
+    
+    # Convert to Pydantic models for proper serialization
+    backup_responses = [BackupResponse.model_validate(backup) for backup in backups]
+    
+    return PaginatedResponse(
+        items=backup_responses,
+        total=total,
+        limit=limit,
+        offset=offset
+    )
 
 @router.get("/{backup_id}", response_model=BackupResponse)
 async def get_backup(

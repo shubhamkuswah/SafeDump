@@ -34,8 +34,9 @@ export const pauseSchedule = (id) => api.post(`/api/profiles/${id}/pause`);
 export const resumeSchedule = (id) => api.post(`/api/profiles/${id}/resume`);
 
 // Backups
-export const getBackups = (profileId) => {
-  const params = profileId ? { profile_id: profileId } : {};
+export const getBackups = (profileId, limit = 25, offset = 0) => {
+  const params = { limit, offset };
+  if (profileId) params.profile_id = profileId;
   return api.get('/api/backups', { params });
 };
 export const createBackup = (profileId) => api.post('/api/backups', { profile_id: profileId });
@@ -49,7 +50,9 @@ export const updateBackupNotes = (id, notes) => api.patch(`/api/backups/${id}/no
 });
 
 // Restores
-export const getRestores = () => api.get('/api/restores');
+export const getRestores = (limit = 25, offset = 0) => api.get('/api/restores', {
+  params: { limit, offset }
+});
 export const createRestore = (data) => api.post('/api/restores', data);
 
 // Dashboard

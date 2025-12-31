@@ -1,7 +1,16 @@
 from pydantic import BaseModel, EmailStr, Field
-from typing import Optional
+from typing import Optional, List, Generic, TypeVar
 from datetime import datetime
 from enum import Enum
+
+T = TypeVar('T')
+
+class PaginatedResponse(BaseModel, Generic[T]):
+    """Generic paginated response"""
+    items: List[T]
+    total: int
+    limit: int
+    offset: int
 
 class DatabaseType(str, Enum):
     POSTGRESQL = "postgresql"

@@ -5,11 +5,18 @@ function Restores() {
   const [restores, setRestores] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [totalRestores, setTotalRestores] = useState(0);
 
   const fetchRestores = async () => {
     try {
-      const response = await getRestores();
-      setRestores(response.data);
+      const offset = (currentPage - 1) * pageSize;
+      const response = await getRestores(pageSize, offset);
+      setRestores(response.data.items);
+      setTotalRestores(response.data.total);
       setError('');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to fetch restores');
@@ -23,7 +30,7 @@ function Restores() {
     // Auto-refresh every 5 seconds to show progress
     const interval = setInterval(fetchRestores, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [currentPage, pageSize]); // Reload when page or page size changes
 
   const getStatusBadge = (status) => {
     const statusColors = {
@@ -133,6 +140,113 @@ function Restores() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Pagination Controls */}
+      {totalRestores > 0 && (
+        <div className="card" style={{ marginTop: '20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+            {/* Page info and size selector */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+              <span style={{ fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>
+                Showing {((currentPage - 1) * pageSize) + 1} - {Math.min(currentPage * pageSize, totalRestores)} of {totalRestores}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <label style={{ fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>Per page:</label>
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(parseInt(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid rgba(0,0,0,0.1)',
+                    fontSize: '14px'
+                  }}
+                >
+                  <option value={10}>10</option>
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Pagination buttons */}
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <button
+                onClick={() => setCurrentPage(1)}
+                disabled={currentPage === 1}
+                className="btn btn-secondary"
+                style={{ padding: '6px 12px', fontSize: '13px' }}
+              >
+                ⏮ First
+              </button>
+              <button
+                onClick={() => setCurrentPage(currentPage - 1)}
+                disabled={currentPage === 1}
+                className="btn btn-secondary"
+                style={{ padding: '6px 12px', fontSize: '13px' }}
+              >
+                ◀ Previous
+              </button>
+              
+              {/* Page numbers */}
+              <div style={{ display: 'flex', gap: '4px' }}>
+                {(() => {
+                  const totalPages = Math.ceil(totalRestores / pageSize);
+                  const pages = [];
+                  const maxVisible = 5;
+                  
+                  let startPage = Math.max(1, currentPage - Math.floor(maxVisible / 2));
+                  let endPage = Math.min(totalPages, startPage + maxVisible - 1);
+                  
+                  if (endPage - startPage < maxVisible - 1) {
+                    startPage = Math.max(1, endPage - maxVisible + 1);
+                  }
+                  
+                  for (let i = startPage; i <= endPage; i++) {
+                    pages.push(
+                      <button
+                        key={i}
+                        onClick={() => setCurrentPage(i)}
+                        className={`btn ${i === currentPage ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{
+                          padding: '6px 12px',
+                          fontSize: '13px',
+                          minWidth: '36px',
+                          fontWeight: i === currentPage ? '600' : '400'
+                        }}
+                      >
+                        {i}
+                      </button>
+                    );
+                  }
+                  return pages;
+                })()}
+              </div>
+              
+              <button
+                onClick={() => setCurrentPage(currentPage + 1)}
+                disabled={currentPage >= Math.ceil(totalRestores / pageSize)}
+                className="btn btn-secondary"
+                style={{ padding: '6px 12px', fontSize: '13px' }}
+              >
+                Next ▶
+              </button>
+              <button
+                onClick={() => setCurrentPage(Math.ceil(totalRestores / pageSize))}
+                disabled={currentPage >= Math.ceil(totalRestores / pageSize)}
+                className="btn btn-secondary"
+                style={{ padding: '6px 12px', fontSize: '13px' }}
+              >
+                Last ⏭
+              </button>
+            </div>
           </div>
         </div>
       )}
