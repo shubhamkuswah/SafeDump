@@ -72,6 +72,7 @@ class Backup(Base):
     status = Column(Enum(BackupStatus), default=BackupStatus.PENDING)
     file_path = Column(String, nullable=True)  # S3 key
     file_size = Column(Integer, nullable=True)  # bytes
+    notes = Column(Text, nullable=True)  # User notes/tags
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     error_message = Column(Text, nullable=True)

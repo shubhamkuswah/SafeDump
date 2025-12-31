@@ -197,11 +197,42 @@ function Profiles() {
 
   return (
     <div className="container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-        <h1>Backup Profiles</h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+        <h1>💼 Backup Profiles</h1>
         <button className="btn btn-primary" onClick={() => showForm ? handleCancelEdit() : setShowForm(true)}>
-          {showForm ? 'Cancel' : '+ New Profile'}
+          {showForm ? '✖ Cancel' : '➕ New Profile'}
         </button>
+      </div>
+
+      {/* Stats Cards */}
+      <div style={{ 
+        display: 'grid', 
+        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', 
+        gap: '20px', 
+        marginBottom: '24px' 
+      }}>
+        <div className="stat-card">
+          <div className="stat-label">Total Profiles</div>
+          <div className="stat-value">{profiles.length}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Active Schedules</div>
+          <div className="stat-value">
+            {profiles.filter(p => p.schedule_cron && !p.is_paused).length}
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Paused Schedules</div>
+          <div className="stat-value">
+            {profiles.filter(p => p.is_paused).length}
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Manual Only</div>
+          <div className="stat-value">
+            {profiles.filter(p => !p.schedule_cron).length}
+          </div>
+        </div>
       </div>
 
       {error && <div className="error">{error}</div>}
@@ -209,7 +240,7 @@ function Profiles() {
 
       {showForm && (
         <div className="card">
-          <h2>{editingProfile ? 'Edit Backup Profile' : 'Create Backup Profile'}</h2>
+          <h2>{editingProfile ? '✏️ Edit Backup Profile' : '➕ Create Backup Profile'}</h2>
           <form onSubmit={handleSubmit}>
             <div className="form-group">
               <label>Profile Name</label>
@@ -294,11 +325,11 @@ function Profiles() {
 
             {/* Test Connection Section */}
             <div style={{ 
-              backgroundColor: '#f8f9fa', 
-              padding: '15px', 
-              borderRadius: '4px', 
-              marginBottom: '20px',
-              border: '1px solid #dee2e6'
+              backgroundColor: 'rgba(102, 126, 234, 0.05)', 
+              padding: '20px', 
+              borderRadius: '12px', 
+              marginBottom: '24px',
+              border: '1px solid rgba(102, 126, 234, 0.1)'
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
                 <button
@@ -306,27 +337,28 @@ function Profiles() {
                   className="btn btn-secondary"
                   onClick={handleTestConnection}
                   disabled={testingConnection || !formData.host || !formData.username || !formData.password}
-                  style={{ flex: 0 }}
+                  style={{ flex: 0, whiteSpace: 'nowrap' }}
                 >
-                  {testingConnection ? 'Testing...' : '🔌 Test Connection'}
+                  {testingConnection ? '⏳ Testing...' : '🔌 Test Connection'}
                 </button>
                 
                 {connectionTestResult && (
                   <div style={{
-                    padding: '8px 12px',
-                    borderRadius: '4px',
-                    backgroundColor: connectionTestResult.success ? '#d4edda' : '#f8d7da',
-                    border: `1px solid ${connectionTestResult.success ? '#c3e6cb' : '#f5c6cb'}`,
-                    color: connectionTestResult.success ? '#155724' : '#721c24',
+                    padding: '10px 16px',
+                    borderRadius: '8px',
+                    backgroundColor: connectionTestResult.success ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                    border: `1px solid ${connectionTestResult.success ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
+                    color: connectionTestResult.success ? '#059669' : '#dc2626',
                     flex: 1,
-                    fontSize: '14px'
+                    fontSize: '14px',
+                    fontWeight: '500'
                   }}>
                     {connectionTestResult.success ? '✓' : '✗'} {connectionTestResult.message}
                   </div>
                 )}
               </div>
-              <small style={{ color: '#6c757d', marginTop: '8px', display: 'block' }}>
-                Test the connection before saving to ensure credentials are correct
+              <small style={{ color: 'rgba(0,0,0,0.5)', marginTop: '10px', display: 'block' }}>
+                💡 Test the connection before saving to ensure credentials are correct
               </small>
             </div>
 
@@ -381,7 +413,7 @@ function Profiles() {
             </div>
 
             <button type="submit" className="btn btn-primary">
-              {editingProfile ? 'Update Profile' : 'Create Profile'}
+              {editingProfile ? '💾 Update Profile' : '✨ Create Profile'}
             </button>
           </form>
         </div>
@@ -390,6 +422,7 @@ function Profiles() {
       <div className="card">
         {profiles.length === 0 ? (
           <div className="empty-state">
+            <div style={{ fontSize: '48px', marginBottom: '16px' }}>💼</div>
             <h3>No profiles yet</h3>
             <p>Create your first backup profile to get started</p>
           </div>
@@ -447,18 +480,18 @@ function Profiles() {
                     {profile.retention_days === 0 ? 'Keep Forever' : `${profile.retention_days} days`}
                   </td>
                   <td>
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       <button
                         className="btn btn-primary"
                         onClick={() => handleEdit(profile)}
-                        style={{ padding: '6px 12px' }}
+                        style={{ padding: '6px 12px', fontSize: '13px' }}
                       >
-                        Edit
+                        ✏️ Edit
                       </button>
                       <button
                         className="btn btn-secondary"
                         onClick={() => handleClone(profile.id)}
-                        style={{ padding: '6px 12px' }}
+                        style={{ padding: '6px 12px', fontSize: '13px' }}
                         title="Clone this profile"
                       >
                         📋 Clone
@@ -466,9 +499,9 @@ function Profiles() {
                       <button
                         className="btn btn-danger"
                         onClick={() => handleDelete(profile.id)}
-                        style={{ padding: '6px 12px' }}
+                        style={{ padding: '6px 12px', fontSize: '13px' }}
                       >
-                        Delete
+                        🗑️ Delete
                       </button>
                     </div>
                   </td>

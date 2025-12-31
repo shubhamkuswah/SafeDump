@@ -102,6 +102,7 @@ class BackupResponse(BaseModel):
     status: BackupStatus
     file_path: Optional[str]
     file_size: Optional[int]
+    notes: Optional[str]
     started_at: Optional[datetime]
     completed_at: Optional[datetime]
     error_message: Optional[str]

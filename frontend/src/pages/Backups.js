@@ -1,14 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { getProfiles, getBackups, createBackup, deleteBackup, createRestore } from '../api';
+import { getProfiles, getBackups, createBackup, deleteBackup, createRestore, downloadBackup, updateBackupNotes } from '../api';
 
 function Backups() {
   const [profiles, setProfiles] = useState([]);
   const [backups, setBackups] = useState([]);
+  const [filteredBackups, setFilteredBackups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [showRestoreForm, setShowRestoreForm] = useState(false);
   const [selectedBackup, setSelectedBackup] = useState(null);
+  const [editingNotes, setEditingNotes] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [profileFilter, setProfileFilter] = useState('all');
   
   const [restoreData, setRestoreData] = useState({
     target_host: '',
@@ -23,6 +28,31 @@ function Backups() {
     const interval = setInterval(loadData, 5000); // Refresh every 5 seconds
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    // Apply filters whenever backups, searchTerm, statusFilter, or profileFilter changes
+    let filtered = [...backups];
+
+    // Search filter (searches in notes and backup ID)
+    if (searchTerm) {
+      filtered = filtered.filter(backup => 
+        backup.id.toString().includes(searchTerm) ||
+        (backup.notes && backup.notes.toLowerCase().includes(searchTerm.toLowerCase()))
+      );
+    }
+
+    // Status filter
+    if (statusFilter !== 'all') {
+      filtered = filtered.filter(backup => backup.status === statusFilter);
+    }
+
+    // Profile filter
+    if (profileFilter !== 'all') {
+      filtered = filtered.filter(backup => backup.profile_id === parseInt(profileFilter));
+    }
+
+    setFilteredBackups(filtered);
+  }, [backups, searchTerm, statusFilter, profileFilter]);
 
   const loadData = async () => {
     try {
@@ -89,20 +119,114 @@ function Backups() {
     }
   };
 
+  const handleDownloadBackup = async (backup) => {
+    try {
+      const response = await downloadBackup(backup.id);
+      const { download_url, filename } = response.data;
+      
+      // Open download URL in new tab
+      const link = document.createElement('a');
+      link.href = download_url;
+      link.download = filename;
+      link.target = '_blank';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      
+      setSuccess('Download started successfully');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to download backup');
+    }
+  };
+
+  const handleSaveNotes = async (backupId, notes) => {
+    try {
+      await updateBackupNotes(backupId, notes);
+      setSuccess('Notes updated successfully');
+      setEditingNotes(null);
+      loadData();
+    } catch (err) {
+      setError('Failed to update notes');
+    }
+  };
+
   if (loading) {
     return <div className="container"><div className="loading">Loading...</div></div>;
   }
 
   return (
     <div className="container">
-      <h1>Backups</h1>
+      <h1>💾 Backups</h1>
 
       {error && <div className="error">{error}</div>}
       {success && <div className="success">{success}</div>}
 
+      {/* Search and Filter Section */}
+      <div className="card" style={{ marginBottom: '24px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '16px', alignItems: 'end' }}>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>🔍 Search by ID or Notes</label>
+            <input
+              type="text"
+              placeholder="Search backups..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
+          </div>
+          
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>Filter by Status</label>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="all">All Statuses</option>
+              <option value="completed">✓ Completed</option>
+              <option value="in_progress">⏳ In Progress</option>
+              <option value="failed">✗ Failed</option>
+              <option value="pending">⏸️ Pending</option>
+            </select>
+          </div>
+          
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>Filter by Profile</label>
+            <select value={profileFilter} onChange={(e) => setProfileFilter(e.target.value)}>
+              <option value="all">All Profiles</option>
+              {profiles.map(profile => (
+                <option key={profile.id} value={profile.id}>{profile.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        
+        {(searchTerm || statusFilter !== 'all' || profileFilter !== 'all') && (
+          <div style={{ marginTop: '12px', fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>
+            Showing {filteredBackups.length} of {backups.length} backups
+            {(searchTerm || statusFilter !== 'all' || profileFilter !== 'all') && (
+              <button
+                onClick={() => {
+                  setSearchTerm('');
+                  setStatusFilter('all');
+                  setProfileFilter('all');
+                }}
+                style={{
+                  marginLeft: '12px',
+                  padding: '4px 10px',
+                  fontSize: '12px',
+                  border: 'none',
+                  background: 'rgba(102, 126, 234, 0.1)',
+                  color: '#667eea',
+                  borderRadius: '6px',
+                  cursor: 'pointer'
+                }}
+              >
+                ✖ Clear filters
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       {showRestoreForm && selectedBackup && (
         <div className="card">
-          <h2>Restore Backup #{selectedBackup.id}</h2>
+          <h2>🔄 Restore Backup #{selectedBackup.id}</h2>
           <form onSubmit={handleRestore}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
               <div className="form-group">
@@ -159,7 +283,7 @@ function Backups() {
             </div>
 
             <div style={{ display: 'flex', gap: '10px' }}>
-              <button type="submit" className="btn btn-success">Start Restore</button>
+              <button type="submit" className="btn btn-success">▶️ Start Restore</button>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -168,7 +292,7 @@ function Backups() {
                   setSelectedBackup(null);
                 }}
               >
-                Cancel
+                ✖ Cancel
               </button>
             </div>
           </form>
@@ -176,76 +300,209 @@ function Backups() {
       )}
 
       {profiles.map(profile => {
-        const profileBackups = backups.filter(b => b.profile_id === profile.id);
+        const profileBackups = filteredBackups.filter(b => b.profile_id === profile.id);
+        
+        // Skip profiles with no matching backups when filters are active
+        if (profileBackups.length === 0 && (searchTerm || statusFilter !== 'all' || profileFilter !== 'all')) {
+          return null;
+        }
         
         return (
           <div key={profile.id} className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h2>{profile.name}</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                💼 {profile.name}
+                <span style={{ fontSize: '14px', fontWeight: '400', color: 'rgba(0,0,0,0.5)' }}>
+                  ({profileBackups.length} {profileBackups.length === 1 ? 'backup' : 'backups'})
+                </span>
+              </h2>
               <button
                 className="btn btn-primary"
                 onClick={() => handleCreateBackup(profile.id)}
               >
-                + Create Backup
+                ➕ Create Backup
               </button>
             </div>
 
             {profileBackups.length === 0 ? (
               <div className="empty-state">
+                <div style={{ fontSize: '48px', marginBottom: '12px' }}>📦</div>
                 <p>No backups yet for this profile</p>
               </div>
             ) : (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Status</th>
-                    <th>Size</th>
-                    <th>Created</th>
-                    <th>Completed</th>
-                    <th>Error</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Status</th>
+                      <th>Size</th>
+                      <th>Notes</th>
+                      <th>Created</th>
+                      <th>Completed</th>
+                      <th>Error</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
                   {profileBackups.map(backup => (
                     <tr key={backup.id}>
-                      <td>{backup.id}</td>
+                      <td><strong>#{backup.id}</strong></td>
                       <td>
                         <span className={`badge badge-${
                           backup.status === 'completed' ? 'success' :
                           backup.status === 'failed' ? 'danger' :
                           backup.status === 'in_progress' ? 'warning' : 'info'
                         }`}>
-                          {backup.status}
+                          {backup.status === 'completed' ? '✓ ' : backup.status === 'failed' ? '✗ ' : backup.status === 'in_progress' ? '⏳ ' : ''}
+                          {backup.status.replace('_', ' ')}
                         </span>
                       </td>
-                      <td>{backup.file_size ? `${(backup.file_size / 1024 / 1024).toFixed(2)} MB` : '-'}</td>
-                      <td>{new Date(backup.created_at).toLocaleString()}</td>
-                      <td>{backup.completed_at ? new Date(backup.completed_at).toLocaleString() : '-'}</td>
-                      <td style={{ maxWidth: '300px', fontSize: '12px', color: '#dc3545' }}>
-                        {backup.error_message || '-'}
+                      <td>{backup.file_size ? `${(backup.file_size / 1024 / 1024).toFixed(2)} MB` : '—'}</td>
+                      <td style={{ maxWidth: '250px' }}>
+                        {editingNotes === backup.id ? (
+                          <div style={{ display: 'flex', gap: '4px' }}>
+                            <input
+                              type="text"
+                              defaultValue={backup.notes || ''}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  handleSaveNotes(backup.id, e.target.value);
+                                } else if (e.key === 'Escape') {
+                                  setEditingNotes(null);
+                                }
+                              }}
+                              autoFocus
+                              style={{ 
+                                fontSize: '13px', 
+                                padding: '4px 8px',
+                                border: '1px solid #667eea',
+                                borderRadius: '4px',
+                                flex: 1
+                              }}
+                            />
+                            <button
+                              onClick={(e) => {
+                                const input = e.target.previousSibling;
+                                handleSaveNotes(backup.id, input.value);
+                              }}
+                              style={{
+                                padding: '4px 8px',
+                                fontSize: '12px',
+                                background: '#10b981',
+                                color: 'white',
+                                border: 'none',
+                                borderRadius: '4px',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              ✓
+                            </button>
+                            <button
+                              onClick={() => setEditingNotes(null)}
+                              style={{
+                                padding: '4px 8px',
+                                fontSize: '12px',
+                                background: '#ef4444',
+                                color: 'white',
+                                border: 'none',
+                                borderRadius: '4px',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              ✗
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            onClick={() => setEditingNotes(backup.id)}
+                            style={{
+                              cursor: 'pointer',
+                              padding: '4px 8px',
+                              borderRadius: '4px',
+                              fontSize: '13px',
+                              color: backup.notes ? '#000' : 'rgba(0,0,0,0.4)',
+                              border: '1px solid transparent',
+                              transition: 'all 0.2s'
+                            }}
+                            onMouseEnter={(e) => {
+                              e.target.style.border = '1px solid rgba(102, 126, 234, 0.3)';
+                              e.target.style.background = 'rgba(102, 126, 234, 0.05)';
+                            }}
+                            onMouseLeave={(e) => {
+                              e.target.style.border = '1px solid transparent';
+                              e.target.style.background = 'transparent';
+                            }}
+                            title="Click to edit notes"
+                          >
+                            {backup.notes || '📝 Add notes...'}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ fontSize: '13px' }}>{new Date(backup.created_at).toLocaleString()}</td>
+                      <td style={{ fontSize: '13px' }}>{backup.completed_at ? new Date(backup.completed_at).toLocaleString() : '—'}</td>
+                      <td style={{ maxWidth: '400px' }}>
+                        {backup.error_message ? (
+                          <details style={{ cursor: 'pointer' }}>
+                            <summary style={{ 
+                              color: '#ef4444', 
+                              fontWeight: '500',
+                              fontSize: '13px',
+                              padding: '4px',
+                              borderRadius: '4px',
+                              display: 'inline-block'
+                            }}>
+                              ⚠️ Error Details
+                            </summary>
+                            <div style={{
+                              marginTop: '8px',
+                              padding: '10px',
+                              backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                              border: '1px solid rgba(239, 68, 68, 0.2)',
+                              borderRadius: '6px',
+                              fontSize: '12px',
+                              color: '#dc2626',
+                              wordWrap: 'break-word',
+                              whiteSpace: 'normal',
+                              maxWidth: '400px'
+                            }}>
+                              {backup.error_message}
+                            </div>
+                          </details>
+                        ) : (
+                          <span style={{ color: 'rgba(0,0,0,0.4)' }}>—</span>
+                        )}
                       </td>
                       <td>
-                        <div style={{ display: 'flex', gap: '8px' }}>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                           {backup.status === 'completed' && (
-                            <button
-                              className="btn btn-success"
-                              onClick={() => {
-                                setSelectedBackup(backup);
-                                setShowRestoreForm(true);
-                              }}
-                              style={{ padding: '6px 12px' }}
-                            >
-                              Restore
-                            </button>
+                            <>
+                              <button
+                                className="btn btn-primary"
+                                onClick={() => handleDownloadBackup(backup)}
+                                style={{ padding: '6px 12px', fontSize: '13px' }}
+                                title="Download backup file"
+                              >
+                                ⬇️ Download
+                              </button>
+                              <button
+                                className="btn btn-success"
+                                onClick={() => {
+                                  setSelectedBackup(backup);
+                                  setShowRestoreForm(true);
+                                }}
+                                style={{ padding: '6px 12px', fontSize: '13px' }}
+                              >
+                                🔄 Restore
+                              </button>
+                            </>
                           )}
                           <button
                             className="btn btn-danger"
                             onClick={() => handleDeleteBackup(backup.id)}
-                            style={{ padding: '6px 12px' }}
+                            style={{ padding: '6px 12px', fontSize: '13px' }}
                           >
-                            Delete
+                            🗑️ Delete
                           </button>
                         </div>
                       </td>
@@ -253,6 +510,7 @@ function Backups() {
                   ))}
                 </tbody>
               </table>
+            </div>
             )}
           </div>
         );
@@ -261,6 +519,7 @@ function Backups() {
       {profiles.length === 0 && (
         <div className="card">
           <div className="empty-state">
+            <div style={{ fontSize: '64px', marginBottom: '16px' }}>💾</div>
             <h3>No profiles yet</h3>
             <p>Create a backup profile first to start creating backups</p>
           </div>

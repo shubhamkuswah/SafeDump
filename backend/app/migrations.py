@@ -20,3 +20,14 @@ def run_migrations():
             logger.info("Migration: Added is_paused column to backup_profiles")
         except Exception as e:
             logger.warning(f"Migration already applied or error: {e}")
+        
+        # Add notes column to backups if it doesn't exist
+        try:
+            conn.execute(text("""
+                ALTER TABLE backups 
+                ADD COLUMN IF NOT EXISTS notes TEXT;
+            """))
+            conn.commit()
+            logger.info("Migration: Added notes column to backups")
+        except Exception as e:
+            logger.warning(f"Migration already applied or error: {e}")

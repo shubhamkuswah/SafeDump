@@ -56,6 +56,19 @@ class StorageService:
             self.client.remove_object(settings.MINIO_BUCKET, object_name)
         except S3Error as e:
             print(f"Error deleting file: {e}")
+    
+    def get_presigned_url(self, object_name: str, expires: int = 3600) -> str:
+        """Generate a presigned URL for downloading a file (expires in 1 hour by default)"""
+        try:
+            from datetime import timedelta
+            url = self.client.presigned_get_object(
+                settings.MINIO_BUCKET,
+                object_name,
+                expires=timedelta(seconds=expires)
+            )
+            return url
+        except S3Error as e:
+            raise Exception(f"Failed to generate download URL: {e}")
 
 
 class BackupService:

@@ -109,6 +109,54 @@ async def get_backup(
     
     return backup
 
+@router.get("/{backup_id}/download")
+async def download_backup(
+    backup_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Generate a presigned URL for downloading a backup"""
+    backup = db.query(Backup).join(BackupProfile).filter(
+        Backup.id == backup_id,
+        BackupProfile.user_id == current_user.id
+    ).first()
+    
+    if not backup:
+        raise HTTPException(status_code=404, detail="Backup not found")
+    
+    if backup.status != BackupStatus.COMPLETED:
+        raise HTTPException(status_code=400, detail="Backup is not completed")
+    
+    if not backup.file_path:
+        raise HTTPException(status_code=404, detail="Backup file not found")
+    
+    try:
+        url = backup_service.storage.get_presigned_url(backup.file_path)
+        return {"download_url": url, "filename": backup.file_path.split('/')[-1]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate download URL: {str(e)}")
+
+@router.patch("/{backup_id}/notes")
+async def update_backup_notes(
+    backup_id: int,
+    notes: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Update backup notes"""
+    backup = db.query(Backup).join(BackupProfile).filter(
+        Backup.id == backup_id,
+        BackupProfile.user_id == current_user.id
+    ).first()
+    
+    if not backup:
+        raise HTTPException(status_code=404, detail="Backup not found")
+    
+    backup.notes = notes
+    db.commit()
+    db.refresh(backup)
+    return backup
+
 @router.delete("/{backup_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_backup(
     backup_id: int,
