@@ -1,5 +1,7 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
@@ -31,6 +33,7 @@ function App() {
   const logout = () => {
     setToken(null);
     setUser(null);
+    toast.info('👋 Logged out successfully');
   };
 
   return (
@@ -47,6 +50,18 @@ function App() {
           <Route path="/" element={<Navigate to={token ? "/dashboard" : "/login"} />} />
         </Routes>
       </Router>
+      <ToastContainer
+        position="top-right"
+        autoClose={3000}
+        hideProgressBar={false}
+        newestOnTop
+        closeOnClick
+        rtl={false}
+        pauseOnFocusLoss
+        draggable
+        pauseOnHover
+        theme="colored"
+      />
     </AuthContext.Provider>
   );
 }

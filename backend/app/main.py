@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from app.database import engine, Base
-from app.routers import auth, backups, profiles, restores, dashboard
+from app.routers import auth, backups, profiles, restores, dashboard, health
 from app.migrations import run_migrations
 
 # Create database tables
@@ -43,6 +43,7 @@ app.include_router(profiles.router, prefix="/api/profiles", tags=["Backup Profil
 app.include_router(backups.router, prefix="/api/backups", tags=["Backups"])
 app.include_router(restores.router, prefix="/api/restores", tags=["Restores"])
 app.include_router(dashboard.router, prefix="/api/dashboard", tags=["Dashboard"])
+app.include_router(health.router, tags=["Health"])
 
 @app.get("/")
 async def root():

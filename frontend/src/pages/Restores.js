@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toast } from 'react-toastify';
 import { getRestores } from '../api';
 
 function Restores() {
@@ -19,7 +20,9 @@ function Restores() {
       setTotalRestores(response.data.total);
       setError('');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to fetch restores');
+      const errorMsg = err.response?.data?.detail || 'Failed to fetch restores';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     } finally {
       setLoading(false);
     }

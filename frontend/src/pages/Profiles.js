@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toast } from 'react-toastify';
 import { getProfiles, createProfile, deleteProfile, testConnection, cloneProfile, pauseSchedule, resumeSchedule } from '../api';
 import api from '../api';
 
@@ -61,7 +62,9 @@ function Profiles() {
       const response = await getProfiles();
       setProfiles(response.data);
     } catch (err) {
-      setError('Failed to load profiles');
+      const errorMsg = 'Failed to load profiles';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     } finally {
       setLoading(false);
     }
@@ -74,11 +77,18 @@ function Profiles() {
     try {
       const response = await testConnection(formData);
       setConnectionTestResult(response.data);
+      if (response.data.success) {
+        toast.success('✅ Connection successful!');
+      } else {
+        toast.error(`❌ ${response.data.message}`);
+      }
     } catch (err) {
+      const errorMsg = err.response?.data?.detail || 'Connection test failed';
       setConnectionTestResult({
         success: false,
-        message: err.response?.data?.detail || 'Connection test failed'
+        message: errorMsg
       });
+      toast.error(`❌ ${errorMsg}`);
     } finally {
       setTestingConnection(false);
     }
@@ -92,10 +102,14 @@ function Profiles() {
     try {
       if (editingProfile) {
         await api.put(`/api/profiles/${editingProfile.id}`, formData);
-        setSuccess('Profile updated successfully');
+        const successMsg = 'Profile updated successfully';
+        setSuccess(successMsg);
+        toast.success(`✅ ${successMsg}`);
       } else {
         await createProfile(formData);
-        setSuccess('Profile created successfully');
+        const successMsg = 'Profile created successfully';
+        setSuccess(successMsg);
+        toast.success(`✨ ${successMsg}`);
       }
       setShowForm(false);
       setEditingProfile(null);
@@ -114,7 +128,9 @@ function Profiles() {
         retention_days: 30,
       });
     } catch (err) {
-      setError(err.response?.data?.detail || `Failed to ${editingProfile ? 'update' : 'create'} profile`);
+      const errorMsg = err.response?.data?.detail || `Failed to ${editingProfile ? 'update' : 'create'} profile`;
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 
@@ -159,20 +175,28 @@ function Profiles() {
 
     try {
       await deleteProfile(id);
-      setSuccess('Profile deleted successfully');
+      const successMsg = 'Profile deleted successfully';
+      setSuccess(successMsg);
+      toast.success(`🗑️ ${successMsg}`);
       loadProfiles();
     } catch (err) {
-      setError('Failed to delete profile');
+      const errorMsg = 'Failed to delete profile';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 
   const handleClone = async (id) => {
     try {
       await cloneProfile(id);
-      setSuccess('Profile cloned successfully');
+      const successMsg = 'Profile cloned successfully';
+      setSuccess(successMsg);
+      toast.success(`📋 ${successMsg}`);
       loadProfiles();
     } catch (err) {
-      setError('Failed to clone profile');
+      const errorMsg = 'Failed to clone profile';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 
@@ -180,14 +204,20 @@ function Profiles() {
     try {
       if (isPaused) {
         await resumeSchedule(id);
-        setSuccess('Schedule resumed successfully');
+        const successMsg = 'Schedule resumed successfully';
+        setSuccess(successMsg);
+        toast.success(`▶️ ${successMsg}`);
       } else {
         await pauseSchedule(id);
-        setSuccess('Schedule paused successfully');
+        const successMsg = 'Schedule paused successfully';
+        setSuccess(successMsg);
+        toast.info(`⏸️ ${successMsg}`);
       }
       loadProfiles();
     } catch (err) {
-      setError(`Failed to ${isPaused ? 'resume' : 'pause'} schedule`);
+      const errorMsg = `Failed to ${isPaused ? 'resume' : 'pause'} schedule`;
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 

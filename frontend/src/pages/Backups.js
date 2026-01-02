@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toast } from 'react-toastify';
 import { getProfiles, getBackups, createBackup, deleteBackup, createRestore, downloadBackup, updateBackupNotes } from '../api';
 
 function Backups() {
@@ -70,7 +71,9 @@ function Backups() {
       setBackups(backupsRes.data.items);
       setTotalBackups(backupsRes.data.total);
     } catch (err) {
-      setError('Failed to load data');
+      const errorMsg = 'Failed to load data';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     } finally {
       setLoading(false);
     }
@@ -82,10 +85,14 @@ function Backups() {
 
     try {
       await createBackup(profileId);
-      setSuccess('Backup started successfully');
+      const successMsg = 'Backup started successfully';
+      setSuccess(successMsg);
+      toast.success(`🚀 ${successMsg}`);
       loadData();
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to start backup');
+      const errorMsg = err.response?.data?.detail || 'Failed to start backup';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 
@@ -94,10 +101,14 @@ function Backups() {
 
     try {
       await deleteBackup(id);
-      setSuccess('Backup deleted successfully');
+      const successMsg = 'Backup deleted successfully';
+      setSuccess(successMsg);
+      toast.success(`🗑️ ${successMsg}`);
       loadData();
     } catch (err) {
-      setError('Failed to delete backup');
+      const errorMsg = 'Failed to delete backup';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 
@@ -111,7 +122,9 @@ function Backups() {
         backup_id: selectedBackup.id,
         ...restoreData
       });
-      setSuccess('Restore started successfully');
+      const successMsg = 'Restore started successfully';
+      setSuccess(successMsg);
+      toast.success(`🔄 ${successMsg}`);
       setShowRestoreForm(false);
       setSelectedBackup(null);
       setRestoreData({
@@ -122,7 +135,9 @@ function Backups() {
         target_password: '',
       });
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to start restore');
+      const errorMsg = err.response?.data?.detail || 'Failed to start restore';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 
@@ -145,20 +160,28 @@ function Backups() {
       // Clean up
       window.URL.revokeObjectURL(url);
       
-      setSuccess('Download started successfully');
+      const successMsg = 'Download started successfully';
+      setSuccess(successMsg);
+      toast.success(`⬇️ ${successMsg}`);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to download backup');
+      const errorMsg = err.response?.data?.detail || 'Failed to download backup';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 
   const handleSaveNotes = async (backupId, notes) => {
     try {
       await updateBackupNotes(backupId, notes);
-      setSuccess('Notes updated successfully');
+      const successMsg = 'Notes updated successfully';
+      setSuccess(successMsg);
+      toast.success(`📝 ${successMsg}`);
       setEditingNotes(null);
       loadData();
     } catch (err) {
-      setError('Failed to update notes');
+      const errorMsg = 'Failed to update notes';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     }
   };
 

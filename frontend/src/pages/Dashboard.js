@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getDashboardStats, getBackups } from '../api';
+import SystemHealth from '../components/SystemHealth';
 
 function Dashboard() {
   const [stats, setStats] = useState(null);
@@ -62,6 +63,11 @@ function Dashboard() {
     <div className="container">
       <h1>📊 Dashboard</h1>
       
+      {/* System Health */}
+      <div style={{ marginBottom: '32px' }}>
+        <SystemHealth />
+      </div>
+
       {/* Stats Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '24px', marginBottom: '32px' }}>
         <div className="card stat-card">

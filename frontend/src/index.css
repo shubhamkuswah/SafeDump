@@ -46,6 +46,27 @@ body {
   padding: 2rem;
 }
 
+/* Headings directly in container or in flex containers (against gradient background) */
+.container > h1,
+.container > h2,
+.container > h3,
+.container > div > h1,
+.container > div > h2,
+.container > div > h3 {
+  color: white;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+
+.container > h1,
+.container > div > h1 {
+  background: none;
+  -webkit-background-clip: unset;
+  -webkit-text-fill-color: white;
+  background-clip: unset;
+}
+
 .card {
   background: var(--bg-secondary);
   border-radius: 16px;
@@ -343,14 +364,20 @@ h1 {
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  filter: drop-shadow(0 2px 4px rgba(255, 255, 255, 0.5));
 }
 
 h2 {
   font-size: 1.875rem;
+  color: #1e293b;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
 }
 
 h3 {
   font-size: 1.5rem;
+  color: #334155;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
 }
 
 .empty-state {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { toast } from 'react-toastify';
 import { register } from '../api';
 
 function Register() {
@@ -17,9 +18,12 @@ function Register() {
 
     try {
       await register({ email, username, password });
+      toast.success('✨ Account created successfully! Please login.');
       navigate('/login');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Registration failed');
+      const errorMsg = err.response?.data?.detail || 'Registration failed';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     } finally {
       setLoading(false);
     }

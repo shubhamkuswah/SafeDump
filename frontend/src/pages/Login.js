@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { toast } from 'react-toastify';
 import { login } from '../api';
 import { useAuth } from '../App';
 
@@ -18,8 +19,11 @@ function Login() {
     try {
       const response = await login(username, password);
       authLogin(response.data.access_token);
+      toast.success('🎉 Welcome back!');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Login failed');
+      const errorMsg = err.response?.data?.detail || 'Login failed';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
     } finally {
       setLoading(false);
     }
