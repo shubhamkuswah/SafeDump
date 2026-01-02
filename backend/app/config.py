@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480  # 8 hours
     
+    # CORS
+    CORS_ORIGINS: str = "http://localhost:4000"  # Comma-separated list of allowed origins
+    
     class Config:
         env_file = ".env"
     

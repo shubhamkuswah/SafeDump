@@ -140,10 +140,14 @@ POSTGRES_PASSWORD=restoredb123
 # MinIO Storage
 MINIO_ROOT_USER=minioadmin
 MINIO_ROOT_PASSWORD=minioadmin123
+MINIO_EXTERNAL_URL=http://localhost:9010
 MINIO_BUCKET=backups
 
 # Security (change in production!)
 SECRET_KEY=your-secret-key-here
+
+# CORS - Allowed frontend origins (comma-separated)
+CORS_ORIGINS=http://localhost:4000
 ```
 
 Start with: `docker-compose --profile minio up -d --build`
@@ -168,6 +172,9 @@ MINIO_USE_SSL=true
 
 # Security (change in production!)
 SECRET_KEY=your-secret-key-here
+
+# CORS - Allowed frontend origins (comma-separated)
+CORS_ORIGINS=http://localhost:4000,https://yourdomain.com
 ```
 
 Create S3 bucket first: `aws s3 mb s3://your-bucket-name`
@@ -177,6 +184,26 @@ Start with: `docker-compose up -d --build` (MinIO container won't start)
 **No code or docker-compose changes needed!** Just update `.env` and restart.
 
 Generate a secure key: `openssl rand -hex 32`
+
+### Production Deployment Notes
+
+When deploying to production:
+
+1. **Update CORS_ORIGINS** with your actual frontend URL(s):
+
+   ```env
+   CORS_ORIGINS=https://backup.yourdomain.com,https://www.yourdomain.com
+   ```
+
+2. **Generate a secure SECRET_KEY**:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+3. **Use strong database passwords** (replace default values)
+
+4. **Set proper MINIO_EXTERNAL_URL** for your deployment (if using MinIO)
 
 ---
 

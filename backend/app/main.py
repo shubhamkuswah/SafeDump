@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from app.database import engine, Base
 from app.routers import auth, backups, profiles, restores, dashboard, health
 from app.migrations import run_migrations
+from app.config import settings
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
@@ -31,7 +32,7 @@ app = FastAPI(
 # Configure CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:4000"],
+    allow_origins=[origin.strip() for origin in settings.CORS_ORIGINS.split(",")],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
