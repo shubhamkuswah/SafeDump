@@ -1,33 +1,61 @@
 """
-Database migration utilities
+Lightweight startup migrations for existing installations.
+For versioned schema changes, prefer Alembic (`alembic upgrade head`).
 """
 import logging
+
 from sqlalchemy import text
+
 from app.database import engine
 
 logger = logging.getLogger(__name__)
 
+
 def run_migrations():
-    """Run pending database migrations"""
+    """Apply idempotent column additions/updates for backwards compatibility."""
+    if engine.dialect.name != "postgresql":
+        return
+
+    statements = [
+        """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS is_paused BOOLEAN DEFAULT FALSE;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS notes TEXT;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS checksum VARCHAR(64);
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS dry_run_status VARCHAR(32);
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS dry_run_at TIMESTAMPTZ;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS dry_run_details TEXT;
+        """,
+        """
+        ALTER TABLE restores
+        ALTER COLUMN target_password DROP NOT NULL;
+        """,
+    ]
+
     with engine.connect() as conn:
-        # Add is_paused column if it doesn't exist
-        try:
-            conn.execute(text("""
-                ALTER TABLE backup_profiles 
-                ADD COLUMN IF NOT EXISTS is_paused BOOLEAN DEFAULT FALSE;
-            """))
-            conn.commit()
-            logger.info("Migration: Added is_paused column to backup_profiles")
-        except Exception as e:
-            logger.warning(f"Migration already applied or error: {e}")
-        
-        # Add notes column to backups if it doesn't exist
-        try:
-            conn.execute(text("""
-                ALTER TABLE backups 
-                ADD COLUMN IF NOT EXISTS notes TEXT;
-            """))
-            conn.commit()
-            logger.info("Migration: Added notes column to backups")
-        except Exception as e:
-            logger.warning(f"Migration already applied or error: {e}")
+        for stmt in statements:
+            try:
+                conn.execute(text(stmt))
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                logger.warning("Migration statement skipped or failed: %s", e)

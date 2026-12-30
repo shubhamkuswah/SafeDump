@@ -1,12 +1,12 @@
 import axios from 'axios';
 
-const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 const api = axios.create({
   baseURL: API_URL,
 });
 
-// Add token to requests
+// Attach JWT token to outgoing requests
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
   if (token) {
@@ -14,6 +14,21 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// Clear expired/invalid tokens on 401 and redirect to login
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      const path = window.location.pathname;
+      if (path !== '/login' && path !== '/register') {
+        localStorage.removeItem('token');
+        window.location.href = '/login';
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
 // Auth
 export const register = (data) => api.post('/api/auth/register', data);
@@ -27,6 +42,7 @@ export const login = (username, password) => {
 // Profiles
 export const getProfiles = () => api.get('/api/profiles');
 export const createProfile = (data) => api.post('/api/profiles', data);
+export const updateProfile = (id, data) => api.put(`/api/profiles/${id}`, data);
 export const deleteProfile = (id) => api.delete(`/api/profiles/${id}`);
 export const testConnection = (data) => api.post('/api/profiles/test-connection', data);
 export const cloneProfile = (id) => api.post(`/api/profiles/${id}/clone`);
@@ -34,28 +50,34 @@ export const pauseSchedule = (id) => api.post(`/api/profiles/${id}/pause`);
 export const resumeSchedule = (id) => api.post(`/api/profiles/${id}/resume`);
 
 // Backups
-export const getBackups = (profileId, limit = 25, offset = 0) => {
+export const getBackups = ({ profileId, status, search, limit = 25, offset = 0 } = {}) => {
   const params = { limit, offset };
-  if (profileId) params.profile_id = profileId;
+  if (profileId && profileId !== 'all') params.profile_id = profileId;
+  if (status && status !== 'all') params.status = status;
+  if (search && search.trim()) params.search = search.trim();
   return api.get('/api/backups', { params });
 };
 export const createBackup = (profileId) => api.post('/api/backups', { profile_id: profileId });
 export const deleteBackup = (id) => api.delete(`/api/backups/${id}`);
-export const downloadBackup = (id) => api.get(`/api/backups/${id}/download`, {
-  responseType: 'blob'  // Important for binary file download
-});
-export const updateBackupNotes = (id, notes) => api.patch(`/api/backups/${id}/notes`, notes, {
-  headers: { 'Content-Type': 'application/json' },
-  params: { notes }
-});
+export const downloadBackup = (id) =>
+  api.get(`/api/backups/${id}/download`, {
+    responseType: 'blob',
+  });
+export const verifyBackup = (id) => api.post(`/api/backups/${id}/verify`);
+export const dryRunRestore = (id, target = null) =>
+  target ? api.post(`/api/backups/${id}/dry-run`, target) : api.post(`/api/backups/${id}/dry-run`);
+export const updateBackupNotes = (id, notes) =>
+  api.patch(`/api/backups/${id}/notes`, { notes });
 
 // Restores
-export const getRestores = (limit = 25, offset = 0) => api.get('/api/restores', {
-  params: { limit, offset }
-});
+export const getRestores = (limit = 25, offset = 0) =>
+  api.get('/api/restores', { params: { limit, offset } });
 export const createRestore = (data) => api.post('/api/restores', data);
 
-// Dashboard
+// Dashboard, Alerts & Health
 export const getDashboardStats = () => api.get('/api/dashboard/stats');
+export const getAlertStatus = () => api.get('/api/alerts/status');
+export const sendTestAlert = () => api.post('/api/alerts/test');
+export const getSystemHealth = () => api.get('/api/health');
 
 export default api;

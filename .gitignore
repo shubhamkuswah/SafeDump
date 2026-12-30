@@ -34,8 +34,9 @@ yarn-error.log*
 .pnp/
 .pnp.js
 
-# React
+# React / Vite
 /frontend/build
+/frontend/dist
 /frontend/.env.local
 /frontend/.env.development.local
 /frontend/.env.test.local

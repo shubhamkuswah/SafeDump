@@ -1,13 +1,21 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, Boolean, Enum
-from sqlalchemy.orm import relationship
-from datetime import datetime
 import enum
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, Column, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import relationship
+
 from app.database import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
 
 class DatabaseType(str, enum.Enum):
     POSTGRESQL = "postgresql"
     MYSQL = "mysql"
     MARIADB = "mariadb"
+
 
 class BackupStatus(str, enum.Enum):
     PENDING = "pending"
@@ -15,35 +23,43 @@ class BackupStatus(str, enum.Enum):
     COMPLETED = "completed"
     FAILED = "failed"
 
+
 class RestoreStatus(str, enum.Enum):
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     FAILED = "failed"
 
+
 class RetentionPolicy(int, enum.Enum):
-    """Fixed retention policy options"""
-    KEEP_FOREVER = 0  # Never delete
+    """Fixed retention policy options."""
+    KEEP_FOREVER = 0
     DAYS_7 = 7
     DAYS_30 = 30
     DAYS_90 = 90
     DAYS_180 = 180
     DAYS_365 = 365
 
+
 class User(Base):
     __tablename__ = "users"
-    
+
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True, nullable=False)
     username = Column(String, unique=True, index=True, nullable=False)
     hashed_password = Column(String, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    
-    profiles = relationship("BackupProfile", back_populates="user")
+    created_at = Column(DateTime(timezone=True), default=_utcnow)
+
+    profiles = relationship(
+        "BackupProfile",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
 
 class BackupProfile(Base):
     __tablename__ = "backup_profiles"
-    
+
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     name = Column(String, nullable=False)
@@ -57,33 +73,48 @@ class BackupProfile(Base):
     retention_days = Column(Integer, default=30)
     compression = Column(Boolean, default=True)
     encryption = Column(Boolean, default=False)
-    is_paused = Column(Boolean, default=False)  # Pause scheduled backups
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    
+    is_paused = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), default=_utcnow)
+    updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
     user = relationship("User", back_populates="profiles")
-    backups = relationship("Backup", back_populates="profile")
+    backups = relationship(
+        "Backup",
+        back_populates="profile",
+        cascade="all, delete-orphan",
+    )
+
 
 class Backup(Base):
     __tablename__ = "backups"
-    
+
     id = Column(Integer, primary_key=True, index=True)
     profile_id = Column(Integer, ForeignKey("backup_profiles.id"), nullable=False)
     status = Column(Enum(BackupStatus), default=BackupStatus.PENDING)
-    file_path = Column(String, nullable=True)  # S3 key
+    file_path = Column(String, nullable=True)  # S3/MinIO object key
     file_size = Column(Integer, nullable=True)  # bytes
-    notes = Column(Text, nullable=True)  # User notes/tags
-    started_at = Column(DateTime, nullable=True)
-    completed_at = Column(DateTime, nullable=True)
+    checksum = Column(String(64), nullable=True)  # SHA-256 hex digest
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    dry_run_status = Column(String(32), nullable=True)  # "passed" or "failed"
+    dry_run_at = Column(DateTime(timezone=True), nullable=True)
+    dry_run_details = Column(Text, nullable=True)  # JSON summary
+    notes = Column(Text, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
     error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    
+    created_at = Column(DateTime(timezone=True), default=_utcnow)
+
     profile = relationship("BackupProfile", back_populates="backups")
-    restores = relationship("Restore", back_populates="backup")
+    restores = relationship(
+        "Restore",
+        back_populates="backup",
+        cascade="all, delete-orphan",
+    )
+
 
 class Restore(Base):
     __tablename__ = "restores"
-    
+
     id = Column(Integer, primary_key=True, index=True)
     backup_id = Column(Integer, ForeignKey("backups.id"), nullable=False)
     status = Column(Enum(RestoreStatus), default=RestoreStatus.PENDING)
@@ -91,10 +122,11 @@ class Restore(Base):
     target_port = Column(Integer, nullable=False)
     target_database = Column(String, nullable=False)
     target_username = Column(String, nullable=False)
-    target_password = Column(String, nullable=False)
-    started_at = Column(DateTime, nullable=True)
-    completed_at = Column(DateTime, nullable=True)
+    # Encrypted transiently while pending/in_progress, cleared upon completion/failure.
+    target_password = Column(String, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
     error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    
+    created_at = Column(DateTime(timezone=True), default=_utcnow)
+
     backup = relationship("Backup", back_populates="restores")

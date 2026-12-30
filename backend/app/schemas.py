@@ -1,21 +1,25 @@
-from pydantic import BaseModel, EmailStr, Field
-from typing import Optional, List, Generic, TypeVar
 from datetime import datetime
 from enum import Enum
+from typing import Generic, List, Optional, TypeVar
 
-T = TypeVar('T')
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+T = TypeVar("T")
+
 
 class PaginatedResponse(BaseModel, Generic[T]):
-    """Generic paginated response"""
+    """Generic paginated response."""
     items: List[T]
     total: int
     limit: int
     offset: int
 
+
 class DatabaseType(str, Enum):
     POSTGRESQL = "postgresql"
     MYSQL = "mysql"
     MARIADB = "mariadb"
+
 
 class BackupStatus(str, Enum):
     PENDING = "pending"
@@ -23,65 +27,86 @@ class BackupStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
 
+
 class RestoreStatus(str, Enum):
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     FAILED = "failed"
 
+
 # User schemas
 class UserCreate(BaseModel):
     email: EmailStr
-    username: str
-    password: str
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=8, max_length=128)
+
 
 class UserLogin(BaseModel):
     username: str
     password: str
 
+
 class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     email: str
     username: str
     created_at: datetime
-    
-    class Config:
-        from_attributes = True
+
 
 class Token(BaseModel):
     access_token: str
     token_type: str
 
+
 class TokenData(BaseModel):
     username: Optional[str] = None
 
+
 # Backup Profile schemas
 class BackupProfileCreate(BaseModel):
-    name: str
+    name: str = Field(..., min_length=1, max_length=120)
     database_type: DatabaseType
-    host: str
-    port: int
-    database_name: str
-    username: str
+    host: str = Field(..., min_length=1)
+    port: int = Field(..., ge=1, le=65535)
+    database_name: str = Field(..., min_length=1)
+    username: str = Field(..., min_length=1)
     password: str
     schedule_cron: Optional[str] = None
-    retention_days: int = 30
+    retention_days: int = Field(default=30, ge=0)
     compression: bool = True
     encryption: bool = False
 
+
 class BackupProfileUpdate(BaseModel):
-    name: Optional[str] = None
-    host: Optional[str] = None
-    port: Optional[int] = None
-    database_name: Optional[str] = None
-    username: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    database_type: Optional[DatabaseType] = None
+    host: Optional[str] = Field(default=None, min_length=1)
+    port: Optional[int] = Field(default=None, ge=1, le=65535)
+    database_name: Optional[str] = Field(default=None, min_length=1)
+    username: Optional[str] = Field(default=None, min_length=1)
     password: Optional[str] = None
     schedule_cron: Optional[str] = None
-    retention_days: Optional[int] = None
+    retention_days: Optional[int] = Field(default=None, ge=0)
     compression: Optional[bool] = None
     encryption: Optional[bool] = None
 
+
+class TestConnectionRequest(BaseModel):
+    profile_id: Optional[int] = None
+    database_type: DatabaseType
+    host: str = Field(..., min_length=1)
+    port: int = Field(..., ge=1, le=65535)
+    database_name: str = Field(..., min_length=1)
+    username: str = Field(..., min_length=1)
+    password: Optional[str] = None
+
+
 class BackupProfileResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     user_id: int
     name: str
@@ -97,39 +122,93 @@ class BackupProfileResponse(BaseModel):
     is_paused: bool
     created_at: datetime
     updated_at: datetime
-    
-    class Config:
-        from_attributes = True
+
 
 # Backup schemas
 class BackupCreate(BaseModel):
     profile_id: int
 
+
+class BackupNotesUpdate(BaseModel):
+    notes: str = Field(default="", max_length=2000)
+
+
+class BackupVerifyResponse(BaseModel):
+    backup_id: int
+    verified: bool
+    expected_checksum: Optional[str]
+    actual_checksum: Optional[str]
+    verified_at: Optional[datetime]
+    message: str
+
+
+class DryRunRestoreRequest(BaseModel):
+    """Optional scratch database target for a live test restore."""
+    target_host: Optional[str] = None
+    target_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    target_database: Optional[str] = None
+    target_username: Optional[str] = None
+    target_password: Optional[str] = None
+
+
+class DryRunRestoreResponse(BaseModel):
+    backup_id: int
+    passed: bool
+    mode: str  # "archive" or "live_restore"
+    checksum_verified: bool
+    encrypted: bool
+    table_count: Optional[int] = None
+    summary: dict = Field(default_factory=dict)
+    tested_at: datetime
+    message: str
+
+
+class AlertStatusResponse(BaseModel):
+    webhook_configured: bool
+    webhook_type: Optional[str] = None
+    email_configured: bool
+    email_recipient_count: int
+
+
+class AlertTestResponse(BaseModel):
+    configured: bool
+    results: dict
+    message: str
+
+
 class BackupResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     profile_id: int
     status: BackupStatus
     file_path: Optional[str]
     file_size: Optional[int]
+    checksum: Optional[str] = None
+    verified_at: Optional[datetime] = None
+    dry_run_status: Optional[str] = None
+    dry_run_at: Optional[datetime] = None
+    dry_run_details: Optional[str] = None
     notes: Optional[str]
     started_at: Optional[datetime]
     completed_at: Optional[datetime]
     error_message: Optional[str]
     created_at: datetime
-    
-    class Config:
-        from_attributes = True
+
 
 # Restore schemas
 class RestoreCreate(BaseModel):
     backup_id: int
-    target_host: str
-    target_port: int
-    target_database: str
-    target_username: str
+    target_host: str = Field(..., min_length=1)
+    target_port: int = Field(..., ge=1, le=65535)
+    target_database: str = Field(..., min_length=1)
+    target_username: str = Field(..., min_length=1)
     target_password: str
 
+
 class RestoreResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     backup_id: int
     status: RestoreStatus
@@ -141,6 +220,3 @@ class RestoreResponse(BaseModel):
     completed_at: Optional[datetime]
     error_message: Optional[str]
     created_at: datetime
-    
-    class Config:
-        from_attributes = True

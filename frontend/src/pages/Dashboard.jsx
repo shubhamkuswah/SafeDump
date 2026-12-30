@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { getDashboardStats, getBackups } from '../api';
+import { toast } from 'react-toastify';
+import { getDashboardStats, getBackups, getAlertStatus, sendTestAlert } from '../api';
 import SystemHealth from '../components/SystemHealth';
 
 function Dashboard() {
   const [stats, setStats] = useState(null);
   const [recentBackups, setRecentBackups] = useState([]);
+  const [alertStatus, setAlertStatus] = useState(null);
+  const [testingAlert, setTestingAlert] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -15,12 +18,14 @@ function Dashboard() {
 
   const loadData = async () => {
     try {
-      const [statsRes, backupsRes] = await Promise.all([
+      const [statsRes, backupsRes, alertsRes] = await Promise.all([
         getDashboardStats(),
-        getBackups()
+        getBackups({ limit: 5, offset: 0 }),
+        getAlertStatus(),
       ]);
       setStats(statsRes.data);
-      setRecentBackups(backupsRes.data.slice(0, 5));
+      setRecentBackups(backupsRes.data.items || []);
+      setAlertStatus(alertsRes.data);
     } catch (err) {
       console.error('Failed to load dashboard data', err);
     } finally {
@@ -52,6 +57,24 @@ function Dashboard() {
       return `in ${hours}h ${minutes}m`;
     } else {
       return `in ${minutes}m`;
+    }
+  };
+
+  const handleTestAlert = async () => {
+    setTestingAlert(true);
+    try {
+      const res = await sendTestAlert();
+      if (!res.data.configured) {
+        toast.info(res.data.message);
+      } else if (res.data.message.includes('successfully')) {
+        toast.success(`🔔 ${res.data.message}`);
+      } else {
+        toast.warning(`⚠️ ${res.data.message}`);
+      }
+    } catch (err) {
+      toast.error(`❌ ${err.response?.data?.detail || 'Failed to send test alert'}`);
+    } finally {
+      setTestingAlert(false);
     }
   };
 
@@ -109,6 +132,34 @@ function Dashboard() {
         </div>
       </div>
 
+      {/* Failure Alerts Status */}
+      {alertStatus && (
+        <div className="card" style={{ marginBottom: '2rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+            <div>
+              <h2 style={{ marginBottom: '0.5rem' }}>🔔 Failure Alerts</h2>
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className={`badge badge-${alertStatus.webhook_configured ? 'success' : 'warning'}`}>
+                  {alertStatus.webhook_configured ? `✓ ${alertStatus.webhook_type}` : 'Webhook not set'}
+                </span>
+                <span className={`badge badge-${alertStatus.email_configured ? 'success' : 'warning'}`}>
+                  {alertStatus.email_configured
+                    ? `✓ Email (${alertStatus.email_recipient_count} recipient${alertStatus.email_recipient_count === 1 ? '' : 's'})`
+                    : 'SMTP email not set'}
+                </span>
+              </div>
+            </div>
+            <button
+              className="btn btn-secondary"
+              onClick={handleTestAlert}
+              disabled={testingAlert}
+            >
+              {testingAlert ? '⏳ Sending...' : '📣 Send Test Alert'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Recent Failures Alert */}
       {stats?.recent_failures && stats.recent_failures.length > 0 && (
         <div style={{ 
@@ -126,7 +177,7 @@ function Dashboard() {
           <ul style={{ marginBottom: 0, paddingLeft: '1.5rem' }}>
             {stats.recent_failures.slice(0, 3).map(failure => (
               <li key={failure.id} style={{ marginBottom: '0.5rem', fontSize: '0.95rem' }}>
-                <strong>Profile {failure.profile_id}</strong> - {failure.error} 
+                <strong>{failure.profile_name || `Profile ${failure.profile_id}`}</strong> - {failure.error} 
                 <span style={{ color: '#999', fontSize: '0.85rem', marginLeft: '0.5rem' }}>
                   ({new Date(failure.created_at).toLocaleString()})
                 </span>

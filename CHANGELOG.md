@@ -1,0 +1,57 @@
+# Changelog
+
+All notable changes to SafeDump will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.3.0] - 2026-12-30
+
+### Added
+- **Streaming dump-level encryption at rest (`AES-256-GCM`):** Custom chunked `SFDENC01` archive format with HKDF-SHA256 per-file keys, authenticated chunk ordering/finalization, constant ~64 KiB RAM overhead, on-the-fly decrypted downloads (`?raw=true` for ciphertext), and encryption toggle in the Profiles UI.
+- **Dry-run / test-restore verification (`POST /api/backups/{id}/dry-run`):** Zero-config structural archive validation (`pg_restore --list` TOC parsing for PostgreSQL, streaming SQL structure & completion check for MySQL/MariaDB), optional live scratch-DB test restore with table count check (with safety guardrail preventing targeting the source DB), `dry_run_status`/`dry_run_at`/`dry_run_details` columns, Alembic revision `0002_v030_features`, and **Dry Run** UI action.
+- **Failure alerts (stdlib only, zero new deps):** Slack, Discord, and generic JSON webhooks (`ALERT_WEBHOOK_URL`) plus SMTP email (`SMTP_*` / `ALERT_EMAIL_TO`), wired into manual/scheduled backup, restore, verify, and dry-run failures. Added `/api/alerts/status`, `/api/alerts/test`, and a Dashboard **Failure Alerts** card.
+- **README screenshots:** Captured live screenshots of Dashboard, Profiles, and Backups.
+
+### Fixed
+- Fixed Pydantic v2 `bool_parsing` startup crash when `S3_USE_SSL` is passed as an empty string (`""`) from Docker Compose.
+- Switched MinIO image in `docker-compose.yml` from removed Docker Hub `minio/minio` to `cgr.dev/chainguard/minio:latest` with a TCP healthcheck.
+
+## [0.2.0] - 2026-12-30
+
+### Added
+- Fernet authenticated encryption for stored database credentials (`ENCRYPTION_KEY`), with legacy Base64 read fallback.
+- Streaming SHA-256 backup checksums recorded during backup creation and on-demand verification endpoint (`POST /api/backups/{id}/verify`) plus Verify button in UI.
+- Server-side search, status, and profile filtering on `GET /api/backups`.
+- Alembic migration configuration and initial schema revision (`0001_initial_schema`).
+- Multi-stage production `frontend/Dockerfile` (Nginx) and `docker-compose.prod.yml`.
+- Backend `pytest` test suite, `ruff` configuration, GitHub Actions CI workflow, and Dependabot config.
+- Open-source repository files (`LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and PR templates).
+
+### Changed
+- Migrated frontend from deprecated Create React App (`react-scripts`) to Vite 7 and upgraded `axios` and `react-router-dom` (`npm audit`: 0 vulnerabilities).
+- Replaced `python-jose` with `PyJWT` and upgraded `fastapi`, `cryptography`, `python-multipart`, and `python-dotenv` (`pip-audit`: 0 vulnerabilities).
+- Standardized API port to `8000`, frontend port to `4100`, and container/database defaults from `restoredb` to `safedump`.
+- Replaced in-memory buffering of downloads and gzip decompression with chunked streaming.
+- Moved database passwords out of MySQL/MariaDB CLI arguments into `MYSQL_PWD` and made TLS configurable via `MYSQL_SSL`.
+- Restore target passwords are now encrypted transiently while queued and cleared after execution.
+- Detailed `GET /api/health` endpoint now requires authentication; public `GET /health` remains available for container liveness checks.
+- Updated `PATCH /api/backups/{id}/notes` to accept a JSON request body.
+- Added `401` Axios response interceptor to redirect expired sessions to `/login`.
+- Replaced deprecated `datetime.utcnow()` and Pydantic v1 `Config` classes.
+- Added `extra_hosts` (`host.docker.internal`) to `docker-compose.yml` and updated UI guidance.
+
+### Fixed
+- Fixed `Dashboard.js` crash caused by calling `.slice()` on paginated `/api/backups` response.
+- Fixed `Restores.js` status badge casing mismatch (backend lowercase enums vs. frontend uppercase checks).
+- Fixed background backup and restore tasks reusing closed request-scoped database sessions.
+- Fixed `pg_restore` error parsing so real errors are no longer masked when warnings are also present.
+- Fixed deleting a profile with existing backups failing due to missing cascade deletes.
+- Fixed updating a paused profile's cron schedule unintentionally re-enabling the scheduled job.
+- Fixed `test-connection` dropping `os.environ` (`PATH`) for `psql` and enabled testing saved credentials when editing a profile.
+- Fixed `docker-compose.yml` dropping `CORS_ORIGINS`, `MINIO_EXTERNAL_URL`, and separate S3 credential vars.
+- Fixed concurrent restore temp file collisions by scoping temp filenames per restore ID.
+
+## [0.1.0] - 2025-12-30
+
+### Added
+- Initial MVP with FastAPI backend, React frontend, PostgreSQL/MySQL/MariaDB backup and restore, MinIO/S3 storage, cron scheduling, retention cleanup, pagination, and system health dashboard.

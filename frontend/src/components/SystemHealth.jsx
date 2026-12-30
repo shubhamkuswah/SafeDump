@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import api from '../api';
+import { getSystemHealth } from '../api';
 
 function SystemHealth() {
   const [health, setHealth] = useState(null);
@@ -8,7 +8,7 @@ function SystemHealth() {
 
   const fetchHealth = async () => {
     try {
-      const response = await api.get('/api/health/');
+      const response = await getSystemHealth();
       setHealth(response.data);
       setError('');
     } catch (err) {
@@ -162,7 +162,7 @@ function SystemHealth() {
                 alignItems: 'center',
                 gap: '0.5rem'
               }}>
-                📦 Storage (MinIO)
+                📦 Storage
                 <span style={{ 
                   fontSize: '0.9rem',
                   color: getStatusColor(health.minio.status),

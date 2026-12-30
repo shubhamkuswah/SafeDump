@@ -1,0 +1,193 @@
+import base64
+import hashlib
+import os
+import tempfile
+
+import pytest
+from cryptography.exceptions import InvalidTag
+from cryptography.fernet import Fernet
+
+from app.auth import decrypt_password, encrypt_password
+from app.config import Settings
+from app.services.alert_service import _format_webhook_payload
+from app.services.backup_service import compute_file_sha256
+from app.services.encryption_service import decrypt_file, decrypt_stream, encrypt_file
+from app.services.restore_service import (
+    has_fatal_pg_restore_error,
+    parse_mysql_dump_summary,
+    parse_pg_toc_summary,
+)
+
+
+def test_fernet_round_trip(monkeypatch):
+    key = Fernet.generate_key().decode("utf-8")
+    monkeypatch.setattr("app.auth.settings.ENCRYPTION_KEY", key)
+
+    secret = "s3cr3t!P@ssw0rd"
+    encrypted = encrypt_password(secret)
+
+    assert encrypted.startswith("enc:")
+    assert secret not in encrypted
+    assert decrypt_password(encrypted) == secret
+
+
+def test_legacy_base64_decrypt_fallback():
+    legacy = base64.b64encode(b"legacy-pass").decode("utf-8")
+    assert decrypt_password(legacy) == "legacy-pass"
+
+
+def test_production_settings_validation():
+    prod_insecure = Settings(APP_ENV="production", SECRET_KEY="your-secret-key-change-in-production")
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        prod_insecure.validate_production_settings()
+
+    prod_no_enc_key = Settings(APP_ENV="production", SECRET_KEY="x" * 40, ENCRYPTION_KEY="")
+    with pytest.raises(RuntimeError, match="ENCRYPTION_KEY"):
+        prod_no_enc_key.validate_production_settings()
+
+    prod_valid = Settings(
+        APP_ENV="production",
+        SECRET_KEY="x" * 40,
+        ENCRYPTION_KEY=Fernet.generate_key().decode("utf-8"),
+    )
+    prod_valid.validate_production_settings()
+
+    # Empty string from docker-compose default must parse cleanly as None
+    empty_ssl = Settings(S3_USE_SSL="", MINIO_USE_SSL=False)
+    assert empty_ssl.S3_USE_SSL is None
+    assert empty_ssl.storage_use_ssl is False
+
+
+def test_streaming_aes_gcm_round_trip_and_tamper_detection(monkeypatch):
+    key = Fernet.generate_key().decode("utf-8")
+    monkeypatch.setattr("app.services.encryption_service.settings.ENCRYPTION_KEY", key)
+
+    # Multi-chunk payload (> 3 chunks at 1024-byte chunk size)
+    payload = os.urandom(3500) + b"END_MARKER"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src = os.path.join(tmpdir, "plain.dump")
+        enc = os.path.join(tmpdir, "plain.dump.enc")
+        dec = os.path.join(tmpdir, "plain.dump.dec")
+
+        with open(src, "wb") as f:
+            f.write(payload)
+
+        encrypt_file(src, enc, chunk_size=1024)
+        with open(enc, "rb") as f:
+            ciphertext = f.read()
+        assert payload not in ciphertext
+        assert ciphertext.startswith(b"SFDENC01")
+
+        # File decrypt matches exactly
+        decrypt_file(enc, dec)
+        with open(dec, "rb") as f:
+            assert f.read() == payload
+
+        # Streaming decrypt (with arbitrary network chunk sizes) matches exactly
+        def iter_bytes(data, step):
+            for i in range(0, len(data), step):
+                yield data[i : i + step]
+
+        streamed = b"".join(decrypt_stream(iter_bytes(ciphertext, 137)))
+        assert streamed == payload
+
+        # Flipping a byte must raise InvalidTag
+        tampered = bytearray(ciphertext)
+        tampered[-1] ^= 0xFF
+        tampered_path = os.path.join(tmpdir, "tampered.enc")
+        with open(tampered_path, "wb") as f:
+            f.write(tampered)
+        with pytest.raises(InvalidTag):
+            decrypt_file(tampered_path, dec)
+
+        # Truncating the archive must fail
+        trunc_path = os.path.join(tmpdir, "trunc.enc")
+        with open(trunc_path, "wb") as f:
+            f.write(ciphertext[:60])
+        with pytest.raises(ValueError, match="truncated"):
+            decrypt_file(trunc_path, dec)
+
+
+def test_pg_restore_error_detection():
+    benign = (
+        'pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter "transaction_timeout"\n'
+        "pg_restore: warning: errors ignored on restore: 1\n"
+    )
+    assert has_fatal_pg_restore_error(benign) is False
+
+    mixed = (
+        "pg_restore: error: could not execute query: ERROR:  permission denied for table users\n"
+        "pg_restore: warning: errors ignored on restore: 1\n"
+    )
+    assert has_fatal_pg_restore_error(mixed) is True
+
+    warning_only = "pg_restore: warning: schema public already exists\n"
+    assert has_fatal_pg_restore_error(warning_only) is False
+
+
+def test_parse_pg_toc_and_mysql_dump_summary():
+    toc = """
+; Archive created
+200; 1259 16384 TABLE public users postgres
+201; 1259 16390 TABLE public orders postgres
+202; 0 16384 TABLE DATA public users postgres
+203; 1259 16395 VIEW public active_users postgres
+204; 1259 16400 INDEX public idx_users_email postgres
+"""
+    summary = parse_pg_toc_summary(toc)
+    assert summary["tables"] == 2
+    assert summary["table_data"] == 1
+    assert summary["views"] == 1
+    assert summary["indexes"] == 1
+
+    with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".sql") as tmp:
+        tmp.write(
+            "CREATE TABLE `users` (id INT);\n"
+            "INSERT INTO `users` VALUES (1);\n"
+            "CREATE TABLE `orders` (id INT);\n"
+            "-- Dump completed on 2026-12-30\n"
+        )
+        sql_path = tmp.name
+
+    try:
+        mysql_summary = parse_mysql_dump_summary(sql_path)
+        assert mysql_summary["tables"] == 2
+        assert mysql_summary["inserts"] == 1
+        assert mysql_summary["has_completion_marker"] is True
+    finally:
+        os.remove(sql_path)
+
+
+def test_webhook_payload_formats():
+    discord = _format_webhook_payload(
+        "https://discord.com/api/webhooks/123/abc",
+        "Backup Failed",
+        "Something broke",
+        {"Profile": "prod"},
+    )
+    assert "content" in discord
+    assert "**Backup Failed**" in discord["content"]
+
+    slack = _format_webhook_payload(
+        "https://hooks.slack.com/services/T0/B0/XX",
+        "Backup Failed",
+        "Something broke",
+        {"Profile": "prod"},
+    )
+    assert "text" in slack
+    assert slack["event"] == "Backup Failed"
+
+
+def test_compute_file_sha256():
+    payload = b"safedump integrity check payload" * 1000
+    expected = hashlib.sha256(payload).hexdigest()
+
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        tmp.write(payload)
+        tmp_path = tmp.name
+
+    try:
+        assert compute_file_sha256(tmp_path) == expected
+    finally:
+        os.remove(tmp_path)

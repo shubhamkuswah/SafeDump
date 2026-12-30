@@ -1,49 +1,49 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from sqlalchemy.orm import Session
+
 from app.database import SessionLocal
-from app.models import BackupProfile, Backup, BackupStatus
-from app.services.backup_service import backup_service
+from app.models import Backup, BackupProfile, BackupStatus
+from app.services.backup_service import backup_service, storage_service
 
 logger = logging.getLogger(__name__)
+
 
 class SchedulerService:
     def __init__(self):
         self.scheduler = BackgroundScheduler()
         self.scheduler.start()
         logger.info("Scheduler service started")
-    
+
     def load_scheduled_backups(self):
-        """Load all profiles with cron schedules and register them (excluding paused ones)"""
+        """Load all non-paused profiles with cron schedules and register them."""
         db = SessionLocal()
         try:
             profiles = db.query(BackupProfile).filter(
                 BackupProfile.schedule_cron.isnot(None),
                 BackupProfile.schedule_cron != "",
-                BackupProfile.is_paused == False  # Only load non-paused profiles
+                BackupProfile.is_paused == False,  # noqa: E712
             ).all()
-            
+
             for profile in profiles:
                 self.add_scheduled_backup(profile.id, profile.schedule_cron)
-            
-            logger.info(f"Loaded {len(profiles)} scheduled backup profiles")
+
+            logger.info("Loaded %d scheduled backup profiles", len(profiles))
         except Exception as e:
-            logger.error(f"Error loading scheduled backups: {e}")
+            logger.error("Error loading scheduled backups: %s", e)
         finally:
             db.close()
-    
+
     def add_scheduled_backup(self, profile_id: int, cron_expression: str):
-        """Add or update a scheduled backup job"""
+        """Add or update a scheduled backup job."""
         job_id = f"backup_profile_{profile_id}"
-        
-        # Remove existing job if it exists
+
         if self.scheduler.get_job(job_id):
             self.scheduler.remove_job(job_id)
-        
+
         try:
-            # Parse cron expression and add job
             trigger = CronTrigger.from_crontab(cron_expression)
             self.scheduler.add_job(
                 func=self._run_scheduled_backup,
@@ -51,110 +51,102 @@ class SchedulerService:
                 args=[profile_id],
                 id=job_id,
                 name=f"Backup Profile {profile_id}",
-                replace_existing=True
+                replace_existing=True,
             )
-            logger.info(f"Scheduled backup for profile {profile_id} with cron: {cron_expression}")
+            logger.info("Scheduled backup for profile %d with cron: %s", profile_id, cron_expression)
         except Exception as e:
-            logger.error(f"Error scheduling backup for profile {profile_id}: {e}")
-    
+            logger.error("Error scheduling backup for profile %d: %s", profile_id, e)
+
     def remove_scheduled_backup(self, profile_id: int):
-        """Remove a scheduled backup job"""
+        """Remove a scheduled backup job."""
         job_id = f"backup_profile_{profile_id}"
         if self.scheduler.get_job(job_id):
             self.scheduler.remove_job(job_id)
-            logger.info(f"Removed scheduled backup for profile {profile_id}")
-    
+            logger.info("Removed scheduled backup for profile %d", profile_id)
+
     def _run_scheduled_backup(self, profile_id: int):
-        """Execute a scheduled backup (called by scheduler)"""
+        """Execute a scheduled backup (called by APScheduler)."""
         db = SessionLocal()
         try:
-            logger.info(f"Running scheduled backup for profile {profile_id}")
-            
+            logger.info("Running scheduled backup for profile %d", profile_id)
+
             profile = db.query(BackupProfile).filter(BackupProfile.id == profile_id).first()
             if not profile:
-                logger.error(f"Profile {profile_id} not found")
+                logger.error("Profile %d not found", profile_id)
                 return
-            
-            # Create backup record
+
+            if profile.is_paused:
+                logger.info("Profile %d is paused; skipping scheduled backup", profile_id)
+                return
+
             backup = Backup(
                 profile_id=profile_id,
                 status=BackupStatus.PENDING,
-                started_at=datetime.utcnow()
+                started_at=datetime.now(timezone.utc),
             )
             db.add(backup)
             db.commit()
             db.refresh(backup)
-            
-            # Run backup in background
+
             backup_service.create_backup_sync(db, backup, profile)
-            
-            logger.info(f"Scheduled backup {backup.id} completed for profile {profile_id}")
+            logger.info("Scheduled backup %d completed for profile %d", backup.id, profile_id)
         except Exception as e:
-            logger.error(f"Error running scheduled backup for profile {profile_id}: {e}")
+            logger.error("Error running scheduled backup for profile %d: %s", profile_id, e)
         finally:
             db.close()
-    
+
     def cleanup_old_backups(self):
-        """Delete old backups based on retention policies"""
+        """Delete old completed backups based on profile retention policies."""
         db = SessionLocal()
         try:
             profiles = db.query(BackupProfile).all()
             deleted_count = 0
-            
+
             for profile in profiles:
-                # Skip if keep forever (retention_days = 0)
                 if profile.retention_days == 0:
                     continue
-                
-                # Calculate cutoff date
-                cutoff_date = datetime.utcnow() - timedelta(days=profile.retention_days)
-                
-                # Find old completed backups
+
+                cutoff_date = datetime.now(timezone.utc) - timedelta(days=profile.retention_days)
                 old_backups = db.query(Backup).filter(
                     Backup.profile_id == profile.id,
                     Backup.status == BackupStatus.COMPLETED,
-                    Backup.created_at < cutoff_date
+                    Backup.created_at < cutoff_date,
                 ).all()
-                
-                # Delete old backups
+
                 for backup in old_backups:
                     try:
-                        # Delete from storage
                         if backup.file_path:
-                            from app.services.backup_service import storage_service
                             storage_service.delete_file(backup.file_path)
-                        
-                        # Delete from database
                         db.delete(backup)
                         deleted_count += 1
-                        logger.info(f"Deleted old backup {backup.id} (created {backup.created_at})")
+                        logger.info("Deleted old backup %d (created %s)", backup.id, backup.created_at)
                     except Exception as e:
-                        logger.error(f"Error deleting backup {backup.id}: {e}")
-                
+                        logger.error("Error deleting backup %d: %s", backup.id, e)
+
                 db.commit()
-            
-            logger.info(f"Retention cleanup: deleted {deleted_count} old backups")
+
+            logger.info("Retention cleanup: deleted %d old backups", deleted_count)
         except Exception as e:
-            logger.error(f"Error during retention cleanup: {e}")
+            logger.error("Error during retention cleanup: %s", e)
         finally:
             db.close()
-    
+
     def start_retention_cleanup_job(self):
-        """Start daily retention cleanup job"""
-        # Run daily at 3 AM
+        """Start daily retention cleanup job."""
         self.scheduler.add_job(
             func=self.cleanup_old_backups,
             trigger=CronTrigger(hour=3, minute=0),
             id="retention_cleanup",
             name="Retention Cleanup",
-            replace_existing=True
+            replace_existing=True,
         )
         logger.info("Started retention cleanup job (daily at 3 AM)")
-    
-    def shutdown(self):
-        """Shutdown the scheduler"""
-        self.scheduler.shutdown()
-        logger.info("Scheduler service stopped")
 
-# Global scheduler instance
+    def shutdown(self):
+        """Shutdown the scheduler safely."""
+        if self.scheduler.running:
+            self.scheduler.shutdown()
+            logger.info("Scheduler service stopped")
+
+
 scheduler_service = SchedulerService()

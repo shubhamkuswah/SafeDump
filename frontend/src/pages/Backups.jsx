@@ -1,26 +1,37 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { toast } from 'react-toastify';
-import { getProfiles, getBackups, createBackup, deleteBackup, createRestore, downloadBackup, updateBackupNotes } from '../api';
+import {
+  getProfiles,
+  getBackups,
+  createBackup,
+  deleteBackup,
+  createRestore,
+  downloadBackup,
+  verifyBackup,
+  dryRunRestore,
+  updateBackupNotes,
+} from '../api';
 
 function Backups() {
   const [profiles, setProfiles] = useState([]);
   const [backups, setBackups] = useState([]);
-  const [filteredBackups, setFilteredBackups] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [showRestoreForm, setShowRestoreForm] = useState(false);
   const [selectedBackup, setSelectedBackup] = useState(null);
   const [editingNotes, setEditingNotes] = useState(null);
+  const [verifyingId, setVerifyingId] = useState(null);
+  const [dryRunningId, setDryRunningId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [profileFilter, setProfileFilter] = useState('all');
-  
+
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [totalBackups, setTotalBackups] = useState(0);
-  
+
   const [restoreData, setRestoreData] = useState({
     target_host: '',
     target_port: 5432,
@@ -29,47 +40,22 @@ function Backups() {
     target_password: '',
   });
 
-  useEffect(() => {
-    loadData();
-    const interval = setInterval(loadData, 5000); // Refresh every 5 seconds
-    return () => clearInterval(interval);
-  }, [currentPage, pageSize]); // Reload when page or page size changes
-
-  useEffect(() => {
-    // Apply filters whenever backups, searchTerm, statusFilter, or profileFilter changes
-    let filtered = [...backups];
-
-    // Search filter (searches in notes and backup ID)
-    if (searchTerm) {
-      filtered = filtered.filter(backup => 
-        backup.id.toString().includes(searchTerm) ||
-        (backup.notes && backup.notes.toLowerCase().includes(searchTerm.toLowerCase()))
-      );
-    }
-
-    // Status filter
-    if (statusFilter !== 'all') {
-      filtered = filtered.filter(backup => backup.status === statusFilter);
-    }
-
-    // Profile filter
-    if (profileFilter !== 'all') {
-      filtered = filtered.filter(backup => backup.profile_id === parseInt(profileFilter));
-    }
-
-    setFilteredBackups(filtered);
-  }, [backups, searchTerm, statusFilter, profileFilter]);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       const offset = (currentPage - 1) * pageSize;
       const [profilesRes, backupsRes] = await Promise.all([
         getProfiles(),
-        getBackups(null, pageSize, offset)
+        getBackups({
+          profileId: profileFilter,
+          status: statusFilter,
+          search: searchTerm,
+          limit: pageSize,
+          offset,
+        }),
       ]);
       setProfiles(profilesRes.data);
-      setBackups(backupsRes.data.items);
-      setTotalBackups(backupsRes.data.total);
+      setBackups(backupsRes.data.items || []);
+      setTotalBackups(backupsRes.data.total || 0);
     } catch (err) {
       const errorMsg = 'Failed to load data';
       setError(errorMsg);
@@ -77,7 +63,13 @@ function Backups() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentPage, pageSize, profileFilter, statusFilter, searchTerm]);
+
+  useEffect(() => {
+    loadData();
+    const interval = setInterval(loadData, 5000);
+    return () => clearInterval(interval);
+  }, [loadData]);
 
   const handleCreateBackup = async (profileId) => {
     setError('');
@@ -170,6 +162,52 @@ function Backups() {
     }
   };
 
+  const handleVerifyBackup = async (backup) => {
+    setVerifyingId(backup.id);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await verifyBackup(backup.id);
+      if (res.data.verified) {
+        setSuccess(res.data.message);
+        toast.success(`✅ Backup #${backup.id}: ${res.data.message}`);
+      } else {
+        setError(res.data.message);
+        toast.error(`❌ Backup #${backup.id}: ${res.data.message}`);
+      }
+      loadData();
+    } catch (err) {
+      const errorMsg = err.response?.data?.detail || 'Failed to verify backup';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  const handleDryRunBackup = async (backup) => {
+    setDryRunningId(backup.id);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await dryRunRestore(backup.id);
+      if (res.data.passed) {
+        setSuccess(res.data.message);
+        toast.success(`🧪 Backup #${backup.id}: ${res.data.message}`);
+      } else {
+        setError(res.data.message);
+        toast.error(`❌ Backup #${backup.id}: ${res.data.message}`);
+      }
+      loadData();
+    } catch (err) {
+      const errorMsg = err.response?.data?.detail || 'Dry-run restore failed';
+      setError(errorMsg);
+      toast.error(`❌ ${errorMsg}`);
+    } finally {
+      setDryRunningId(null);
+    }
+  };
+
   const handleSaveNotes = async (backupId, notes) => {
     try {
       await updateBackupNotes(backupId, notes);
@@ -205,13 +243,22 @@ function Backups() {
               type="text"
               placeholder="Search backups..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setCurrentPage(1);
+              }}
             />
           </div>
           
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label>Filter by Status</label>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+            >
               <option value="all">All Statuses</option>
               <option value="completed">✓ Completed</option>
               <option value="in_progress">⏳ In Progress</option>
@@ -222,7 +269,13 @@ function Backups() {
           
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label>Filter by Profile</label>
-            <select value={profileFilter} onChange={(e) => setProfileFilter(e.target.value)}>
+            <select
+              value={profileFilter}
+              onChange={(e) => {
+                setProfileFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+            >
               <option value="all">All Profiles</option>
               {profiles.map(profile => (
                 <option key={profile.id} value={profile.id}>{profile.name}</option>
@@ -233,13 +286,14 @@ function Backups() {
         
         {(searchTerm || statusFilter !== 'all' || profileFilter !== 'all') && (
           <div style={{ marginTop: '12px', fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>
-            Showing {filteredBackups.length} of {backups.length} backups
+            Showing {backups.length} of {totalBackups} matching backups
             {(searchTerm || statusFilter !== 'all' || profileFilter !== 'all') && (
               <button
                 onClick={() => {
                   setSearchTerm('');
                   setStatusFilter('all');
                   setProfileFilter('all');
+                  setCurrentPage(1);
                 }}
                 style={{
                   marginLeft: '12px',
@@ -335,7 +389,7 @@ function Backups() {
       )}
 
       {profiles.map(profile => {
-        const profileBackups = filteredBackups.filter(b => b.profile_id === profile.id);
+        const profileBackups = backups.filter(b => b.profile_id === profile.id);
         
         // Skip profiles with no matching backups when filters are active
         if (profileBackups.length === 0 && (searchTerm || statusFilter !== 'all' || profileFilter !== 'all')) {
@@ -371,6 +425,7 @@ function Backups() {
                     <tr>
                       <th>ID</th>
                       <th>Status</th>
+                      <th>Integrity</th>
                       <th>Size</th>
                       <th>Notes</th>
                       <th>Created</th>
@@ -388,12 +443,65 @@ function Backups() {
                           backup.status === 'completed' ? 'success' :
                           backup.status === 'failed' ? 'danger' :
                           backup.status === 'in_progress' ? 'warning' : 'info'
-                        }`}>
+                        }`} style={{ whiteSpace: 'nowrap' }}>
                           {backup.status === 'completed' ? '✓ ' : backup.status === 'failed' ? '✗ ' : backup.status === 'in_progress' ? '⏳ ' : ''}
                           {backup.status.replace('_', ' ')}
                         </span>
                       </td>
-                      <td>{backup.file_size ? `${(backup.file_size / 1024 / 1024).toFixed(2)} MB` : '—'}</td>
+                      <td style={{ fontSize: '12px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
+                          {backup.file_path && backup.file_path.endsWith('.enc') && (
+                            <span
+                              className="badge badge-info"
+                              style={{ padding: '2px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                              title="Encrypted at rest with streaming AES-256-GCM"
+                            >
+                              🔒 AES-256
+                            </span>
+                          )}
+                          {backup.dry_run_status === 'passed' ? (
+                            <span
+                              className="badge badge-success"
+                              style={{ padding: '2px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                              title={`Dry-run passed ${backup.dry_run_at ? new Date(backup.dry_run_at).toLocaleString() : ''}${backup.dry_run_details ? `\n${backup.dry_run_details}` : ''}`}
+                            >
+                              🧪 Tested
+                            </span>
+                          ) : backup.dry_run_status === 'failed' ? (
+                            <span
+                              className="badge badge-danger"
+                              style={{ padding: '2px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                              title={`Dry-run failed ${backup.dry_run_at ? new Date(backup.dry_run_at).toLocaleString() : ''}${backup.dry_run_details ? `\n${backup.dry_run_details}` : ''}`}
+                            >
+                              ✗ Test Failed
+                            </span>
+                          ) : backup.verified_at ? (
+                            <span
+                              className="badge badge-success"
+                              style={{ padding: '2px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+                              title={`Verified ${new Date(backup.verified_at).toLocaleString()}${backup.checksum ? `\nSHA-256: ${backup.checksum}` : ''}`}
+                            >
+                              ✓ Verified
+                            </span>
+                          ) : backup.checksum ? (
+                            <span
+                              style={{ color: '#6b7280', fontFamily: 'monospace' }}
+                              title={`SHA-256: ${backup.checksum}`}
+                            >
+                              {backup.checksum.slice(0, 8)}…
+                            </span>
+                          ) : (
+                            <span style={{ color: 'rgba(0,0,0,0.4)' }}>—</span>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {backup.file_size
+                          ? backup.file_size < 1024 * 1024
+                            ? `${(backup.file_size / 1024).toFixed(1)} KB`
+                            : `${(backup.file_size / 1024 / 1024).toFixed(2)} MB`
+                          : '—'}
+                      </td>
                       <td style={{ maxWidth: '250px' }}>
                         {editingNotes === backup.id ? (
                           <div style={{ display: 'flex', gap: '4px' }}>
@@ -512,6 +620,24 @@ function Backups() {
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                           {backup.status === 'completed' && (
                             <>
+                              <button
+                                className="btn btn-secondary"
+                                onClick={() => handleVerifyBackup(backup)}
+                                disabled={verifyingId === backup.id}
+                                style={{ padding: '6px 12px', fontSize: '13px' }}
+                                title="Verify SHA-256 checksum in storage"
+                              >
+                                {verifyingId === backup.id ? '⏳ Checking...' : '🔍 Verify'}
+                              </button>
+                              <button
+                                className="btn btn-warning"
+                                onClick={() => handleDryRunBackup(backup)}
+                                disabled={dryRunningId === backup.id}
+                                style={{ padding: '6px 12px', fontSize: '13px' }}
+                                title="Decrypt, decompress, and validate archive structure"
+                              >
+                                {dryRunningId === backup.id ? '⏳ Testing...' : '🧪 Dry Run'}
+                              </button>
                               <button
                                 className="btn btn-primary"
                                 onClick={() => handleDownloadBackup(backup)}

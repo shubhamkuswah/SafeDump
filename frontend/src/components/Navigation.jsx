@@ -17,14 +17,12 @@ function Navigation() {
             WebkitTextFillColor: 'transparent',
             backgroundClip: 'text'
           }}>🛡️</div>
-          <h2 style={{ 
+          <h2 style={{
             margin: 0,
-            background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-            backgroundClip: 'text',
+            color: '#4f46e5',
             fontWeight: 800,
-            fontSize: '1.5rem'
+            fontSize: '1.5rem',
+            textShadow: 'none',
           }}>SafeDump</h2>
         </div>
         <ul className="nav-links">

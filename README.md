@@ -1,54 +1,45 @@
-# safedump 🛡️
+# SafeDump
 
-**Automated, verified database backups with painless restores — open-source and self-hosted.**
+**Automated, verified database backups with straightforward restores — open-source and self-hosted.**
 
-SafeDump is an opinionated backup & restore platform for small teams and startups who want **reliable database backups that actually restore**.
+[![CI](https://github.com/shubhamkuswah/SafeDump/actions/workflows/ci.yml/badge.svg)](https://github.com/shubhamkuswah/SafeDump/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Backups are useless if you can't restore them. SafeDump is built with a **restore-first mindset**.
+SafeDump is a Docker-first backup and restore platform for teams who want reliable **PostgreSQL**, **MySQL**, and **MariaDB** backups stored in S3-compatible object storage (MinIO or AWS S3).
 
 ---
 
-## Why SafeDump?
+## Screenshots
 
-Most teams:
+### Dashboard & System Health
+![SafeDump Dashboard](docs/screenshots/dashboard.png)
 
-- Set up backups once and forget them
-- Never test restores
-- Have no alerts when backups fail
-- Misconfigure retention and storage
+### Backup Profiles (with AES-256-GCM Encryption)
+![SafeDump Backup Profiles](docs/screenshots/profiles.png)
 
-SafeDump solves this by providing:
-
-- Automated backups with sane defaults
-- Easy, explicit restores
-- Backup verification
-- Retention policies
-- Failure alerts
-
-> If your database disappeared right now, SafeDump helps you restore it in minutes — not hours.
+### Backups, Integrity Verification & Dry-Run Test Restores
+![SafeDump Backups](docs/screenshots/backups.png)
 
 ---
 
 ## Features
 
-### Core
+### Implemented
+- **Multi-database backups & restores:** PostgreSQL (`pg_dump`/`pg_restore`), MySQL, and MariaDB (`mysqldump`/`mysql`)
+- **S3-compatible storage:** Local MinIO via `cgr.dev/chainguard/minio` (default Docker profile) or AWS S3 / S3-compatible providers
+- **Streaming dump-level encryption:** Optional per-profile **AES-256-GCM** chunked authenticated encryption (`SFDENC01`, HKDF-SHA256 per-file keys, constant ~64 KiB RAM overhead, on-the-fly decrypted downloads with `?raw=true` option)
+- **Dry-run / test-restore verification:** One-click structural archive validation (`pg_restore --list` TOC parsing for PostgreSQL, streaming SQL structure & completion checks for MySQL/MariaDB), plus optional live scratch-DB test restore with table count check and safety guardrails
+- **Failure alerts:** Slack, Discord, and generic JSON webhooks (`ALERT_WEBHOOK_URL`) plus SMTP email (`SMTP_*` / `ALERT_EMAIL_TO`) triggered on backup, restore, verify, or dry-run failures — with a **Send Test Alert** button on the Dashboard
+- **Streaming I/O & SHA-256 integrity:** Chunked gzip compression/decompression, streamed downloads, automatic SHA-256 checksum recorded on backup, and on-demand `Verify` (`POST /api/backups/{id}/verify`)
+- **Scheduled backups & retention:** Cron presets or custom expressions, pause/resume schedules, and daily automatic retention cleanup
+- **Credential security:** Fernet authenticated encryption for stored database credentials, transient encrypted restore passwords cleared after completion, and `MYSQL_PWD` env-based auth (no CLI password arguments)
+- **Web UI & REST API:** React + Vite 7 UI, JWT auth, server-side backup search/filtering/pagination, inline notes, profile cloning, connection testing, restore history, and authenticated system health monitoring
+- **Alembic migrations:** Versioned database migrations (`0001_initial_schema`, `0002_v030_features`) alongside zero-friction startup bootstrap
 
-- ✅ Automated scheduled backups
-- ✅ PostgreSQL & MySQL support
-- ✅ S3-compatible storage (AWS S3, MinIO, etc.)
-- ✅ Compression & optional encryption
-- ✅ Retention policies
-- ✅ Restore to same or new database
-- ✅ Backup verification
-- ✅ Failure alerts (Email & Slack)
-- ✅ Self-hosted & Docker-first
-
-### Restore-First Design
-
-- Explicit restore actions
-- Dry-run validation
-- Restore logs & status tracking
-- Backup integrity verification
+### Roadmap
+- Dedicated background worker container (currently APScheduler runs in-process inside the API container)
+- Automated scheduled dry-run restores in ephemeral database containers
+- Per-user alert channel configuration in the UI
 
 ---
 
@@ -56,165 +47,150 @@ SafeDump solves this by providing:
 
 | Database   | Status       |
 | ---------- | ------------ |
-| PostgreSQL | ✅ Supported |
-| MySQL      | ✅ Supported |
-| MariaDB    | ✅ Supported |
-
-> Other databases may be added later. The focus is reliability, not breadth.
+| PostgreSQL | Supported    |
+| MySQL      | Supported    |
+| MariaDB    | Supported    |
 
 ---
 
-## Architecture Overview
+## Architecture
 
-```
-┌───────────────┐
-│ Web UI        │
-│ (Minimal UI)  │
-└───────┬───────┘
-        │
-┌───────▼───────┐
-│ API Service   │ FastAPI
-└───────┬───────┘
-        │
-┌───────▼──────────┐
-│ Worker Service   │ Backup / Restore Jobs
-└───────┬──────────┘
-        │
-┌───────▼───────┐
-│ Storage Layer │ S3 / MinIO
-└───────────────┘
+```text
+┌──────────────────┐
+│   React Web UI   │  (Dev server / Nginx in prod)
+└────────┬─────────┘
+         │ HTTP / JWT
+┌────────▼─────────┐
+│   FastAPI API    │  + in-process APScheduler
+│  & Job Runners   │  (keep --workers 1)
+└───┬──────────┬───┘
+    │          │
+┌───▼───┐  ┌───▼──────────┐
+│Postgres│  │ MinIO / S3   │
+│Metadata│  │ Dump Storage │
+└────────┘  └──────────────┘
 ```
 
-Everything runs using **Docker Compose**.
+> **Scaling note:** Because APScheduler runs inside the FastAPI process, run a single API worker (`--workers 1`) to avoid duplicate scheduled backups.
 
 ---
 
 ## Quick Start
 
 ### Prerequisites
+- Docker & Docker Compose v2
 
-- Docker & Docker Compose
-
-### Start the Application
+### 1. Configure Environment
 
 ```bash
-# 1. Copy environment file
 cp .env.example .env
-
-# 2. Start all services (uses MinIO by default)
-docker-compose --profile minio up -d --build
 ```
 
-**For AWS S3:** Edit `.env` and set `STORAGE_PROVIDER=s3`, then run `docker-compose up -d --build` (no MinIO)
+Optional: verify your environment with `./setup-check.sh`.
+
+### 2. Start with Local MinIO Storage (Default)
+
+```bash
+docker compose --profile minio up -d --build
+```
 
 ### Access
 
-- **Web UI**: http://localhost:4000
-- **API Docs**: http://localhost:8000/docs
-- **MinIO Console**: http://localhost:9011 (minioadmin / minioadmin123)
+- **Web UI:** http://localhost:4100
+- **API Docs (Swagger):** http://localhost:8000/docs
+- **MinIO Console:** http://localhost:9011 (`minioadmin` / `minioadmin123`)
 
 ### First Backup
 
-1. Register an account at http://localhost:4000
-2. Create a backup profile (database credentials)
-3. Click "Create Backup" to run your first backup
-4. Restore to any target database when needed
+1. Register an account at http://localhost:4100 (minimum 8-character password).
+2. Create a backup profile with your database credentials and test the connection.
+   - To reach a database running on your host machine from Docker, use **`host.docker.internal`** as the host.
+3. Click **Create Backup** on the Backups page (or configure a cron schedule).
+4. Use **Verify** to validate the stored SHA-256 checksum, **Download** to stream the dump locally, or **Restore** to restore into any target database.
 
 ---
 
 ## Configuration
 
-Configuration is done via `.env` file:
+All configuration is via `.env` (see [.env.example](.env.example)).
 
-### Using MinIO (Default - Local Storage)
+### Failure Alerts (Optional)
+
+Set a Slack, Discord, or generic webhook URL and/or SMTP settings in `.env`:
 
 ```env
-# Storage Provider
-STORAGE_PROVIDER=minio
-
-# Database
-POSTGRES_DB=restoredb
-POSTGRES_USER=restoredb
-POSTGRES_PASSWORD=restoredb123
-
-# MinIO Storage
-MINIO_ROOT_USER=minioadmin
-MINIO_ROOT_PASSWORD=minioadmin123
-MINIO_EXTERNAL_URL=http://localhost:9010
-MINIO_BUCKET=backups
-
-# Security (change in production!)
-SECRET_KEY=your-secret-key-here
-
-# CORS - Allowed frontend origins (comma-separated)
-CORS_ORIGINS=http://localhost:4000
+ALERT_WEBHOOK_URL=https://hooks.slack.com/services/...
+ALERT_EMAIL_TO=ops@example.com
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_FROM=safedump@example.com
+SMTP_USE_TLS=true
 ```
 
-Start with: `docker-compose --profile minio up -d --build`
+Restart `api` and click **Send Test Alert** on the Dashboard to verify delivery.
 
-### Using AWS S3
+### Using AWS S3 (or S3-compatible storage)
 
 ```env
-# Storage Provider
 STORAGE_PROVIDER=s3
-
-# Database
-POSTGRES_DB=restoredb
-POSTGRES_USER=restoredb
-POSTGRES_PASSWORD=restoredb123
-
-# AWS S3 Storage
-MINIO_ENDPOINT=s3.amazonaws.com
-MINIO_ACCESS_KEY=your-aws-access-key-id
-MINIO_SECRET_KEY=your-aws-secret-access-key
-MINIO_BUCKET=your-s3-bucket-name
-MINIO_USE_SSL=true
-
-# Security (change in production!)
-SECRET_KEY=your-secret-key-here
-
-# CORS - Allowed frontend origins (comma-separated)
-CORS_ORIGINS=http://localhost:4000,https://yourdomain.com
+S3_ENDPOINT=s3.amazonaws.com
+S3_ACCESS_KEY=your-access-key-id
+S3_SECRET_KEY=your-secret-access-key
+S3_BUCKET=your-bucket-name
+S3_USE_SSL=true
 ```
 
-Create S3 bucket first: `aws s3 mb s3://your-bucket-name`
+Start without MinIO:
 
-Start with: `docker-compose up -d --build` (MinIO container won't start)
+```bash
+docker compose up -d --build
+```
 
-**No code or docker-compose changes needed!** Just update `.env` and restart.
+> `S3_*` variables override `MINIO_*` variables when set. Legacy `MINIO_*` settings continue to work for backward compatibility.
 
-Generate a secure key: `openssl rand -hex 32`
+### Production Deployment
 
-### Production Deployment Notes
+Use the production Compose override (sets `APP_ENV=production`, disables `--reload`, builds a static Nginx frontend, and pins `--workers 1`):
 
-When deploying to production:
+```bash
+# Generate required secrets
+openssl rand -hex 32
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
-1. **Update CORS_ORIGINS** with your actual frontend URL(s):
+# Set APP_ENV=production, SECRET_KEY, ENCRYPTION_KEY, strong DB passwords, and CORS_ORIGINS in .env
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile minio up -d --build
+```
 
-   ```env
-   CORS_ORIGINS=https://backup.yourdomain.com,https://www.yourdomain.com
-   ```
+For schema upgrades on existing production deployments:
 
-2. **Generate a secure SECRET_KEY**:
+```bash
+docker compose exec api alembic upgrade head
+```
 
-   ```bash
-   openssl rand -hex 32
-   ```
+---
 
-3. **Use strong database passwords** (replace default values)
+## Upgrading from `0.1.0`
 
-4. **Set proper MINIO_EXTERNAL_URL** for your deployment (if using MinIO)
+- Existing Base64-encoded profile credentials continue to decrypt automatically, but **re-save each profile** to upgrade it to Fernet encryption.
+- Existing backups without a checksum can be verified once to record a baseline SHA-256 checksum.
+- Default database/container names changed from `restoredb` to `safedump`. Keep your existing `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` values in `.env` if upgrading in place.
+
+---
+
+## Development & Testing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, linting (`ruff`), testing (`pytest`), Alembic migrations, and pull request guidelines.
+
+---
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for responsible disclosure instructions and production hardening tips.
 
 ---
 
 ## License
 
-MIT License. Free to use, modify, and distribute.
-
----
-
-## Final Note
-
-> Backups that don't restore are just expensive lies.
->
-> SafeDump exists to fix that.
+MIT License — see [LICENSE](LICENSE).

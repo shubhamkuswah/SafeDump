@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { toast } from 'react-toastify';
 import { getRestores } from '../api';
 
@@ -12,7 +12,7 @@ function Restores() {
   const [pageSize, setPageSize] = useState(25);
   const [totalRestores, setTotalRestores] = useState(0);
 
-  const fetchRestores = async () => {
+  const fetchRestores = useCallback(async () => {
     try {
       const offset = (currentPage - 1) * pageSize;
       const response = await getRestores(pageSize, offset);
@@ -26,32 +26,14 @@ function Restores() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentPage, pageSize]);
 
   useEffect(() => {
     fetchRestores();
     // Auto-refresh every 5 seconds to show progress
     const interval = setInterval(fetchRestores, 5000);
     return () => clearInterval(interval);
-  }, [currentPage, pageSize]); // Reload when page or page size changes
-
-  const getStatusBadge = (status) => {
-    const statusColors = {
-      PENDING: '#fbbf24',
-      IN_PROGRESS: '#3b82f6',
-      COMPLETED: '#10b981',
-      FAILED: '#ef4444'
-    };
-    return (
-      <span className={`badge badge-${
-        status === 'COMPLETED' ? 'success' :
-        status === 'FAILED' ? 'danger' :
-        status === 'IN_PROGRESS' ? 'warning' : 'info'
-      }`}>
-        {status}
-      </span>
-    );
-  };
+  }, [fetchRestores]);
 
   const formatDate = (dateString) => {
     if (!dateString) return 'N/A';
@@ -103,11 +85,11 @@ function Restores() {
                     <td><strong>{restore.target_database}</strong></td>
                     <td>
                       <span className={`badge badge-${
-                        restore.status === 'COMPLETED' ? 'success' :
-                        restore.status === 'FAILED' ? 'danger' :
-                        restore.status === 'IN_PROGRESS' ? 'warning' : 'info'
+                        restore.status === 'completed' ? 'success' :
+                        restore.status === 'failed' ? 'danger' :
+                        restore.status === 'in_progress' ? 'warning' : 'info'
                       }`}>
-                        {restore.status === 'COMPLETED' ? '✓' : restore.status === 'FAILED' ? '✗' : '⏳'} {restore.status}
+                        {restore.status === 'completed' ? '✓' : restore.status === 'failed' ? '✗' : '⏳'} {restore.status.replace('_', ' ')}
                       </span>
                     </td>
                     <td style={{ color: 'var(--text-secondary)' }}>{formatDate(restore.created_at)}</td>

@@ -1,7 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from 'react-toastify';
-import { getProfiles, createProfile, deleteProfile, testConnection, cloneProfile, pauseSchedule, resumeSchedule } from '../api';
-import api from '../api';
+import {
+  getProfiles,
+  createProfile,
+  updateProfile,
+  deleteProfile,
+  testConnection,
+  cloneProfile,
+  pauseSchedule,
+  resumeSchedule,
+} from '../api';
 
 function Profiles() {
   const [profiles, setProfiles] = useState([]);
@@ -24,6 +32,8 @@ function Profiles() {
     password: '',
     schedule_cron: '',
     retention_days: 30,
+    compression: true,
+    encryption: false,
   });
 
   const schedulePresets = {
@@ -75,7 +85,10 @@ function Profiles() {
     setConnectionTestResult(null);
     
     try {
-      const response = await testConnection(formData);
+      const payload = editingProfile
+        ? { ...formData, profile_id: editingProfile.id }
+        : formData;
+      const response = await testConnection(payload);
       setConnectionTestResult(response.data);
       if (response.data.success) {
         toast.success('✅ Connection successful!');
@@ -101,7 +114,7 @@ function Profiles() {
 
     try {
       if (editingProfile) {
-        await api.put(`/api/profiles/${editingProfile.id}`, formData);
+        await updateProfile(editingProfile.id, formData);
         const successMsg = 'Profile updated successfully';
         setSuccess(successMsg);
         toast.success(`✅ ${successMsg}`);
@@ -126,6 +139,8 @@ function Profiles() {
         password: '',
         schedule_cron: '',
         retention_days: 30,
+        compression: true,
+        encryption: false,
       });
     } catch (err) {
       const errorMsg = err.response?.data?.detail || `Failed to ${editingProfile ? 'update' : 'create'} profile`;
@@ -148,6 +163,8 @@ function Profiles() {
       password: '', // Don't populate password for security
       schedule_cron: profile.schedule_cron || '',
       retention_days: profile.retention_days,
+      compression: profile.compression ?? true,
+      encryption: profile.encryption ?? false,
     });
     setShowForm(true);
   };
@@ -167,6 +184,8 @@ function Profiles() {
       password: '',
       schedule_cron: '',
       retention_days: 30,
+      compression: true,
+      encryption: false,
     });
   };
 
@@ -301,11 +320,11 @@ function Profiles() {
                   type="text"
                   value={formData.host}
                   onChange={(e) => setFormData({ ...formData, host: e.target.value })}
-                  placeholder="172.23.0.1 or database IP"
+                  placeholder="host.docker.internal or database hostname/IP"
                   required
                 />
                 <small style={{ color: '#666', fontSize: '12px' }}>
-                  Use <code>172.23.0.1</code> for databases on your host machine (Docker gateway IP)
+                  Use <code>host.docker.internal</code> for databases running on your host machine
                 </small>
               </div>
 
@@ -366,7 +385,7 @@ function Profiles() {
                   type="button"
                   className="btn btn-secondary"
                   onClick={handleTestConnection}
-                  disabled={testingConnection || !formData.host || !formData.username || !formData.password}
+                  disabled={testingConnection || !formData.host || !formData.username || (!formData.password && !editingProfile)}
                   style={{ flex: 0, whiteSpace: 'nowrap' }}
                 >
                   {testingConnection ? '⏳ Testing...' : '🔌 Test Connection'}
@@ -442,6 +461,28 @@ function Profiles() {
               </select>
             </div>
 
+            <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap', marginBottom: '24px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={formData.compression}
+                  onChange={(e) => setFormData({ ...formData, compression: e.target.checked })}
+                  style={{ width: 'auto' }}
+                />
+                📦 Compress backups (gzip)
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={formData.encryption}
+                  onChange={(e) => setFormData({ ...formData, encryption: e.target.checked })}
+                  style={{ width: 'auto' }}
+                />
+                🔒 Encrypt backups at rest (AES-256-GCM)
+              </label>
+            </div>
+
             <button type="submit" className="btn btn-primary">
               {editingProfile ? '💾 Update Profile' : '✨ Create Profile'}
             </button>
@@ -472,7 +513,18 @@ function Profiles() {
             <tbody>
               {profiles.map(profile => (
                 <tr key={profile.id}>
-                  <td>{profile.name}</td>
+                  <td>
+                    <strong>{profile.name}</strong>
+                    {profile.encryption && (
+                      <span
+                        className="badge badge-info"
+                        style={{ marginLeft: '8px', padding: '2px 8px', fontSize: '11px' }}
+                        title="AES-256-GCM encryption at rest enabled"
+                      >
+                        🔒 Encrypted
+                      </span>
+                    )}
+                  </td>
                   <td>{profile.database_type}</td>
                   <td>{profile.host}:{profile.port}</td>
                   <td>{profile.database_name}</td>

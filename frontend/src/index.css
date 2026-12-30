@@ -46,13 +46,13 @@ body {
   padding: 2rem;
 }
 
-/* Headings directly in container or in flex containers (against gradient background) */
+/* Headings directly in container or header row (against gradient background), NOT inside white cards */
 .container > h1,
 .container > h2,
 .container > h3,
-.container > div > h1,
-.container > div > h2,
-.container > div > h3 {
+.container > div:not(.card) > h1,
+.container > div:not(.card) > h2,
+.container > div:not(.card) > h3 {
   color: white;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
   font-weight: 800;
@@ -60,7 +60,7 @@ body {
 }
 
 .container > h1,
-.container > div > h1 {
+.container > div:not(.card) > h1 {
   background: none;
   -webkit-background-clip: unset;
   -webkit-text-fill-color: white;
