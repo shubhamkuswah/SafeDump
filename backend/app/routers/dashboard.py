@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+from apscheduler.triggers.cron import CronTrigger
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -16,7 +17,7 @@ async def get_dashboard_stats(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get dashboard statistics."""
+    """Get dashboard statistics (stateless; safe across multiple API workers)."""
     now = datetime.now(timezone.utc)
 
     total_profiles = db.query(BackupProfile).filter(
@@ -66,8 +67,6 @@ async def get_dashboard_stats(
     success_count = sum(1 for b in recent_backups if b.status == BackupStatus.COMPLETED)
     success_rate = (success_count / len(recent_backups) * 100) if recent_backups else 0
 
-    from app.services.scheduler_service import scheduler_service
-
     scheduled_jobs = []
     scheduled_profiles = db.query(BackupProfile).filter(
         BackupProfile.user_id == current_user.id,
@@ -76,13 +75,17 @@ async def get_dashboard_stats(
         BackupProfile.is_paused == False,  # noqa: E712
     ).all()
     for profile in scheduled_profiles:
-        job = scheduler_service.scheduler.get_job(f"backup_profile_{profile.id}")
-        if job and job.next_run_time:
-            scheduled_jobs.append({
-                "profile_id": profile.id,
-                "profile_name": profile.name,
-                "next_run": job.next_run_time.isoformat(),
-            })
+        try:
+            trigger = CronTrigger.from_crontab(profile.schedule_cron)
+            next_run = trigger.get_next_fire_time(None, now)
+            if next_run:
+                scheduled_jobs.append({
+                    "profile_id": profile.id,
+                    "profile_name": profile.name,
+                    "next_run": next_run.isoformat(),
+                })
+        except ValueError:
+            continue
 
     scheduled_jobs.sort(key=lambda x: x["next_run"])
 

@@ -4,6 +4,19 @@ All notable changes to SafeDump will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.0] - 2026-12-31
+
+### Added
+- **Dedicated background worker container (`safedump-worker`):** Extracted job execution, cron scheduling, and daily retention cleanup into `python -m app.worker` backed by PostgreSQL — zero new dependencies or brokers (no Redis/Celery).
+- **PostgreSQL-safe job queue (`backend/app/services/job_runner.py`):** Claims pending backup and restore jobs atomically with `SELECT ... FOR UPDATE SKIP LOCKED`, preventing duplicate execution across concurrent worker replicas.
+- **Advisory-lock leader election & schedule sync:** Multiple worker replicas elect a single scheduler/retention leader via `pg_try_advisory_lock`, and the leader reconciles cron schedules from PostgreSQL every `WORKER_SCHEDULE_SYNC_SECONDS` (default `10s`) with no IPC required.
+- **Worker health & queue observability:** Added a heartbeat file healthcheck on `safedump-worker`, reported `worker` mode/pending/running job counts from `GET /api/health`, and added a `Queue` chip to the System Health strip.
+
+### Changed
+- Set `RUN_SCHEDULER_IN_API=false` on the `api` service in `docker-compose.yml` and scaled `docker-compose.prod.yml` to `--workers 2` (kept `RUN_SCHEDULER_IN_API=true` default for standalone dev).
+- Computed `next_scheduled_backups` in `GET /api/dashboard/stats` directly from cron expressions so dashboard stats are stateless across API workers.
+- Deferred `scheduler_service` imports in `profiles.py` to `RUN_SCHEDULER_IN_API=true` paths so API workers never spawn an idle APScheduler thread.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

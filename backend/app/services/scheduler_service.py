@@ -1,12 +1,13 @@
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Dict
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from app.database import SessionLocal
 from app.models import Backup, BackupProfile, BackupStatus
-from app.services.backup_service import backup_service, storage_service
+from app.services.backup_service import storage_service
 
 logger = logging.getLogger(__name__)
 
@@ -15,10 +16,18 @@ class SchedulerService:
     def __init__(self):
         self.scheduler = BackgroundScheduler()
         self.scheduler.start()
+        self._active_crons: Dict[int, str] = {}
         logger.info("Scheduler service started")
 
     def load_scheduled_backups(self):
         """Load all non-paused profiles with cron schedules and register them."""
+        self.sync_scheduled_backups()
+
+    def sync_scheduled_backups(self):
+        """
+        Reconcile APScheduler cron jobs with the current BackupProfile rows in Postgres.
+        Allows API containers to update schedules purely via DB without IPC.
+        """
         db = SessionLocal()
         try:
             profiles = db.query(BackupProfile).filter(
@@ -27,12 +36,19 @@ class SchedulerService:
                 BackupProfile.is_paused == False,  # noqa: E712
             ).all()
 
-            for profile in profiles:
-                self.add_scheduled_backup(profile.id, profile.schedule_cron)
+            desired: Dict[int, str] = {p.id: p.schedule_cron.strip() for p in profiles if p.schedule_cron}
 
-            logger.info("Loaded %d scheduled backup profiles", len(profiles))
+            # Remove jobs that were deleted, paused, or cleared
+            for existing_id in list(self._active_crons.keys()):
+                if existing_id not in desired:
+                    self.remove_scheduled_backup(existing_id)
+
+            # Add or update jobs whose cron changed
+            for profile_id, cron_expr in desired.items():
+                if self._active_crons.get(profile_id) != cron_expr:
+                    self.add_scheduled_backup(profile_id, cron_expr)
         except Exception as e:
-            logger.error("Error loading scheduled backups: %s", e)
+            logger.error("Error syncing scheduled backups: %s", e)
         finally:
             db.close()
 
@@ -53,6 +69,7 @@ class SchedulerService:
                 name=f"Backup Profile {profile_id}",
                 replace_existing=True,
             )
+            self._active_crons[profile_id] = cron_expression
             logger.info("Scheduled backup for profile %d with cron: %s", profile_id, cron_expression)
         except Exception as e:
             logger.error("Error scheduling backup for profile %d: %s", profile_id, e)
@@ -63,18 +80,16 @@ class SchedulerService:
         if self.scheduler.get_job(job_id):
             self.scheduler.remove_job(job_id)
             logger.info("Removed scheduled backup for profile %d", profile_id)
+        self._active_crons.pop(profile_id, None)
 
     def _run_scheduled_backup(self, profile_id: int):
-        """Execute a scheduled backup (called by APScheduler)."""
+        """Enqueue a scheduled backup job for workers to pick up."""
         db = SessionLocal()
         try:
-            logger.info("Running scheduled backup for profile %d", profile_id)
-
             profile = db.query(BackupProfile).filter(BackupProfile.id == profile_id).first()
             if not profile:
-                logger.error("Profile %d not found", profile_id)
+                logger.error("Scheduled profile %d not found", profile_id)
                 return
-
             if profile.is_paused:
                 logger.info("Profile %d is paused; skipping scheduled backup", profile_id)
                 return
@@ -82,16 +97,13 @@ class SchedulerService:
             backup = Backup(
                 profile_id=profile_id,
                 status=BackupStatus.PENDING,
-                started_at=datetime.now(timezone.utc),
             )
             db.add(backup)
             db.commit()
             db.refresh(backup)
-
-            backup_service.create_backup_sync(db, backup, profile)
-            logger.info("Scheduled backup %d completed for profile %d", backup.id, profile_id)
+            logger.info("Enqueued scheduled backup #%d for profile %d", backup.id, profile_id)
         except Exception as e:
-            logger.error("Error running scheduled backup for profile %d: %s", profile_id, e)
+            logger.error("Error enqueuing scheduled backup for profile %d: %s", profile_id, e)
         finally:
             db.close()
 

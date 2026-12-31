@@ -1,5 +1,5 @@
 services:
-  # PostgreSQL for SafeDump metadata
+  # PostgreSQL for SafeDump metadata & job queue
   postgres:
     image: postgres:15-alpine
     container_name: safedump-postgres
@@ -39,15 +39,16 @@ services:
     profiles:
       - minio
 
-  # FastAPI backend (runs in-process APScheduler; keep a single worker)
+  # FastAPI backend (stateless; safe to scale with multiple workers)
   api:
     build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: safedump-api
-    environment:
+    environment: &backend_env
       APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: postgresql://${POSTGRES_USER:-safedump}:${POSTGRES_PASSWORD:-safedump123}@postgres:5432/${POSTGRES_DB:-safedump}
+      RUN_SCHEDULER_IN_API: "false"
       STORAGE_PROVIDER: ${STORAGE_PROVIDER:-minio}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
       MINIO_EXTERNAL_URL: ${MINIO_EXTERNAL_URL:-http://localhost:9010}
@@ -88,6 +89,27 @@ services:
       timeout: 5s
       retries: 5
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Dedicated background worker (runs cron schedules via advisory lock + executes jobs via SKIP LOCKED)
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: safedump-worker
+    environment: *backend_env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import time, pathlib, sys; p=pathlib.Path('/tmp/safedump_worker_heartbeat'); sys.exit(0 if p.exists() and time.time()-float(p.read_text())<30 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    command: python -m app.worker
 
   # React frontend (Vite dev server with hot reload)
   frontend:

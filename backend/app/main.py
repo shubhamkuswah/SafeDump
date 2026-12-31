@@ -15,18 +15,22 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     run_migrations()
 
-    from app.services.scheduler_service import scheduler_service
+    scheduler_service = None
+    if settings.RUN_SCHEDULER_IN_API:
+        from app.services.scheduler_service import scheduler_service as sched
 
-    scheduler_service.load_scheduled_backups()
-    scheduler_service.start_retention_cleanup_job()
+        scheduler_service = sched
+        scheduler_service.load_scheduled_backups()
+        scheduler_service.start_retention_cleanup_job()
     yield
-    scheduler_service.shutdown()
+    if scheduler_service is not None:
+        scheduler_service.shutdown()
 
 
 app = FastAPI(
     title="SafeDump API",
     description="Automated, verified database backup and restore platform",
-    version="0.5.0",
+    version="0.6.0",
     lifespan=lifespan,
 )
 
@@ -51,7 +55,7 @@ app.include_router(health.router)
 async def root():
     return {
         "message": "SafeDump API",
-        "version": "0.5.0",
+        "version": "0.6.0",
         "docs": "/docs",
     }
 

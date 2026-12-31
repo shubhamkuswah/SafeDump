@@ -14,7 +14,8 @@ os.environ.setdefault("ENCRYPTION_KEY", Fernet.generate_key().decode("utf-8"))
 
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Backup, BackupProfile, BackupStatus, DatabaseType  # noqa: E402
+from app.models import Backup, BackupProfile, BackupStatus, DatabaseType, Restore, RestoreStatus  # noqa: E402
+from app.services import job_runner  # noqa: E402
 
 SQLALCHEMY_TEST_URL = "sqlite:///./test_safedump.db"
 engine = create_engine(SQLALCHEMY_TEST_URL, connect_args={"check_same_thread": False})
@@ -245,3 +246,116 @@ def test_profile_lifecycle_and_backup_filters(client: TestClient):
     assert db.query(Backup).count() == 0
     db.close()
     assert DatabaseType.POSTGRESQL.value == "postgresql"
+
+
+def test_health_includes_worker_queue_and_stateless_dashboard(client: TestClient):
+    headers = _auth_headers(client)
+
+    # Create a scheduled profile so dashboard computes next run statelessly via CronTrigger
+    res = client.post(
+        "/api/profiles",
+        headers=headers,
+        json={
+            "name": "Scheduled PG",
+            "database_type": "postgresql",
+            "host": "db.internal",
+            "port": 5432,
+            "database_name": "appdb",
+            "username": "postgres",
+            "password": "secret",
+            "schedule_cron": "0 4 * * *",
+        },
+    )
+    assert res.status_code == 201
+
+    health = client.get("/api/health", headers=headers)
+    assert health.status_code == 200
+    worker = health.json()["worker"]
+    assert worker["status"] == "healthy"
+    assert worker["details"]["mode"] in ("in-process", "dedicated-worker")
+    assert worker["details"]["pending_jobs"] == 0
+    assert worker["details"]["running_jobs"] == 0
+
+    stats = client.get("/api/dashboard/stats", headers=headers)
+    assert stats.status_code == 200
+    scheduled = stats.json()["next_scheduled_backups"]
+    assert len(scheduled) == 1
+    assert scheduled[0]["profile_name"] == "Scheduled PG"
+    assert scheduled[0]["next_run"]
+
+
+def test_worker_job_runner_claims_and_executes_jobs(client: TestClient, monkeypatch):
+    headers = _auth_headers(client)
+    monkeypatch.setattr(job_runner, "SessionLocal", TestingSessionLocal)
+
+    # Empty queues return False
+    assert job_runner.process_one_pending_job() is False
+
+    prof_res = client.post(
+        "/api/profiles",
+        headers=headers,
+        json={
+            "name": "Worker Test PG",
+            "database_type": "postgresql",
+            "host": "db.internal",
+            "port": 5432,
+            "database_name": "appdb",
+            "username": "postgres",
+            "password": "secret",
+            "auto_verify": False,
+        },
+    )
+    profile_id = prof_res.json()["id"]
+
+    # Seed a pending backup and verify atomic claim + execution
+    db = TestingSessionLocal()
+    backup = Backup(profile_id=profile_id, status=BackupStatus.PENDING)
+    db.add(backup)
+    db.commit()
+    backup_id = backup.id
+    db.close()
+
+    with patch("app.services.job_runner.backup_service.create_backup") as mock_create:
+        mock_create.return_value = ("backups/1/job.dump.gz", 2048, "b" * 64)
+        assert job_runner.process_one_pending_job() is True
+
+    db = TestingSessionLocal()
+    refreshed_backup = db.query(Backup).filter(Backup.id == backup_id).first()
+    assert refreshed_backup.status == BackupStatus.COMPLETED
+    assert refreshed_backup.file_path == "backups/1/job.dump.gz"
+    assert refreshed_backup.file_size == 2048
+    assert refreshed_backup.checksum == "b" * 64
+    assert refreshed_backup.started_at is not None
+    assert refreshed_backup.completed_at is not None
+
+    # Seed a pending restore with encrypted password and verify it completes & clears target_password
+    from app.auth import encrypt_password
+
+    restore = Restore(
+        backup_id=backup_id,
+        status=RestoreStatus.PENDING,
+        target_host="db.internal",
+        target_port=5432,
+        target_database="restored_appdb",
+        target_username="postgres",
+        target_password=encrypt_password("transient-secret"),
+    )
+    db.add(restore)
+    db.commit()
+    restore_id = restore.id
+    db.close()
+
+    with patch("app.services.job_runner.restore_service.restore_backup") as mock_restore:
+        assert job_runner.process_one_pending_job() is True
+        mock_restore.assert_called_once()
+        assert mock_restore.call_args.kwargs["target_password"] == "transient-secret"
+
+    db = TestingSessionLocal()
+    refreshed_restore = db.query(Restore).filter(Restore.id == restore_id).first()
+    assert refreshed_restore.status == RestoreStatus.COMPLETED
+    assert refreshed_restore.target_password is None
+    assert refreshed_restore.completed_at is not None
+    db.close()
+
+    # Queue is empty again
+    assert job_runner.process_one_pending_job() is False

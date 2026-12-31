@@ -42,8 +42,6 @@ async def create_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from app.services.scheduler_service import scheduler_service
-
     _validate_cron(profile_data.schedule_cron)
     encrypted_pwd = encrypt_password(profile_data.password)
 
@@ -66,7 +64,9 @@ async def create_profile(
     db.commit()
     db.refresh(db_profile)
 
-    if db_profile.schedule_cron:
+    if settings.RUN_SCHEDULER_IN_API and db_profile.schedule_cron:
+        from app.services.scheduler_service import scheduler_service
+
         scheduler_service.add_scheduled_backup(db_profile.id, db_profile.schedule_cron)
 
     return db_profile
@@ -102,8 +102,6 @@ async def update_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from app.services.scheduler_service import scheduler_service
-
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
         BackupProfile.user_id == current_user.id,
@@ -129,7 +127,9 @@ async def update_profile(
     db.commit()
     db.refresh(profile)
 
-    if "schedule_cron" in update_data:
+    if settings.RUN_SCHEDULER_IN_API and "schedule_cron" in update_data:
+        from app.services.scheduler_service import scheduler_service
+
         if profile.schedule_cron and not profile.is_paused:
             scheduler_service.add_scheduled_backup(profile.id, profile.schedule_cron)
         else:
@@ -145,7 +145,6 @@ async def delete_profile(
     db: Session = Depends(get_db),
 ):
     from app.services.backup_service import storage_service
-    from app.services.scheduler_service import scheduler_service
 
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
@@ -154,7 +153,10 @@ async def delete_profile(
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
 
-    scheduler_service.remove_scheduled_backup(profile_id)
+    if settings.RUN_SCHEDULER_IN_API:
+        from app.services.scheduler_service import scheduler_service
+
+        scheduler_service.remove_scheduled_backup(profile_id)
 
     # Best-effort cleanup of stored dump files before cascade-deleting DB rows
     for backup in profile.backups:
@@ -315,8 +317,6 @@ async def pause_schedule(
     db: Session = Depends(get_db),
 ):
     """Pause scheduled backups for a profile."""
-    from app.services.scheduler_service import scheduler_service
-
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
         BackupProfile.user_id == current_user.id,
@@ -328,7 +328,10 @@ async def pause_schedule(
 
     profile.is_paused = True
     db.commit()
-    scheduler_service.remove_scheduled_backup(profile_id)
+    if settings.RUN_SCHEDULER_IN_API:
+        from app.services.scheduler_service import scheduler_service
+
+        scheduler_service.remove_scheduled_backup(profile_id)
     return {"message": "Schedule paused successfully", "is_paused": True}
 
 
@@ -339,8 +342,6 @@ async def resume_schedule(
     db: Session = Depends(get_db),
 ):
     """Resume scheduled backups for a profile."""
-    from app.services.scheduler_service import scheduler_service
-
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
         BackupProfile.user_id == current_user.id,
@@ -352,5 +353,8 @@ async def resume_schedule(
 
     profile.is_paused = False
     db.commit()
-    scheduler_service.add_scheduled_backup(profile_id, profile.schedule_cron)
+    if settings.RUN_SCHEDULER_IN_API:
+        from app.services.scheduler_service import scheduler_service
+
+        scheduler_service.add_scheduled_backup(profile_id, profile.schedule_cron)
     return {"message": "Schedule resumed successfully", "is_paused": False}

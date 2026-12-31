@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
-from app.models import User
+from app.models import Backup, BackupStatus, Restore, RestoreStatus, User
 from app.services.backup_service import storage_service
 from app.services.pg_client import get_installed_pg_versions
 
@@ -25,6 +25,7 @@ async def health_check(
         "database": check_database_health(db),
         "minio": check_storage_health(),
         "disk": check_disk_health(),
+        "worker": check_worker_queue(db),
         "overall": "healthy",
     }
 
@@ -140,5 +141,30 @@ def check_disk_health() -> dict:
         return {
             "status": "unhealthy",
             "message": f"Failed to check disk space: {e}",
+            "details": {},
+        }
+
+
+def check_worker_queue(db: Session) -> dict:
+    """Report worker architecture mode and queued/in-progress job counts."""
+    try:
+        pending_backups = db.query(Backup).filter(Backup.status == BackupStatus.PENDING).count()
+        running_backups = db.query(Backup).filter(Backup.status == BackupStatus.IN_PROGRESS).count()
+        pending_restores = db.query(Restore).filter(Restore.status == RestoreStatus.PENDING).count()
+        running_restores = db.query(Restore).filter(Restore.status == RestoreStatus.IN_PROGRESS).count()
+        mode = "in-process" if settings.RUN_SCHEDULER_IN_API else "dedicated-worker"
+        return {
+            "status": "healthy",
+            "message": f"Mode: {mode}",
+            "details": {
+                "mode": mode,
+                "pending_jobs": pending_backups + pending_restores,
+                "running_jobs": running_backups + running_restores,
+            },
+        }
+    except Exception as e:
+        return {
+            "status": "warning",
+            "message": f"Could not inspect job queue: {e}",
             "details": {},
         }

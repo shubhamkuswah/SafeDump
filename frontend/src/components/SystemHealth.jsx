@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Database, HardDrive, Package, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
+import { Database, HardDrive, Package, Cpu, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
 import { getSystemHealth } from '../api';
 import { StatusBadge } from './StatusBadge';
 
@@ -72,6 +72,16 @@ function SystemHealth() {
             <span>Disk</span>
             <strong className="tabular">{health.disk.details?.used_percent ?? 0}% used</strong>
           </span>
+          {health.worker && (
+            <span className="health-item">
+              <span className={`status-dot ${health.worker.status}`} />
+              <Cpu size={13} aria-hidden="true" />
+              <span>Queue</span>
+              <strong className="tabular">
+                {health.worker.details?.pending_jobs ?? 0} pending · {health.worker.details?.running_jobs ?? 0} active
+              </strong>
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

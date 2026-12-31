@@ -1,0 +1,205 @@
+"""
+PostgreSQL-safe background job runner shared by `app.worker` and single-process dev mode.
+
+Uses `SELECT ... FOR UPDATE SKIP LOCKED` on PostgreSQL so multiple workers can poll
+concurrently without ever double-executing a backup or restore job.
+"""
+import logging
+from datetime import datetime, timezone
+from typing import Optional
+
+from app.auth import decrypt_password
+from app.database import SessionLocal
+from app.models import Backup, BackupProfile, BackupStatus, Restore, RestoreStatus
+from app.services.alert_service import alert_service
+from app.services.backup_service import backup_service
+from app.services.restore_service import restore_service
+
+logger = logging.getLogger(__name__)
+
+
+def claim_next_pending_backup(db) -> Optional[int]:
+    """Atomically claim the oldest pending backup and transition it to IN_PROGRESS."""
+    query = db.query(Backup).filter(Backup.status == BackupStatus.PENDING).order_by(Backup.id.asc())
+    if db.bind and db.bind.dialect.name == "postgresql":
+        query = query.with_for_update(skip_locked=True)
+
+    backup = query.first()
+    if not backup:
+        return None
+
+    backup.status = BackupStatus.IN_PROGRESS
+    backup.started_at = datetime.now(timezone.utc)
+    db.commit()
+    return backup.id
+
+
+def claim_next_pending_restore(db) -> Optional[int]:
+    """Atomically claim the oldest pending restore and transition it to IN_PROGRESS."""
+    query = db.query(Restore).filter(Restore.status == RestoreStatus.PENDING).order_by(Restore.id.asc())
+    if db.bind and db.bind.dialect.name == "postgresql":
+        query = query.with_for_update(skip_locked=True)
+
+    restore = query.first()
+    if not restore:
+        return None
+
+    restore.status = RestoreStatus.IN_PROGRESS
+    restore.started_at = datetime.now(timezone.utc)
+    db.commit()
+    return restore.id
+
+
+def execute_backup_job(backup_id: int) -> None:
+    """Execute a backup job by ID using its own DB session."""
+    db = SessionLocal()
+    try:
+        backup = db.query(Backup).filter(Backup.id == backup_id).first()
+        if not backup:
+            return
+
+        profile = db.query(BackupProfile).filter(BackupProfile.id == backup.profile_id).first()
+        if not profile:
+            backup.status = BackupStatus.FAILED
+            backup.error_message = "Backup profile not found"
+            backup.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            return
+
+        try:
+            if backup.status != BackupStatus.IN_PROGRESS:
+                backup.status = BackupStatus.IN_PROGRESS
+                backup.started_at = datetime.now(timezone.utc)
+                db.commit()
+
+            s3_path, file_size, checksum = backup_service.create_backup(profile, backup_id)
+
+            backup.status = BackupStatus.COMPLETED
+            backup.file_path = s3_path
+            backup.file_size = file_size
+            backup.checksum = checksum
+            backup.completed_at = datetime.now(timezone.utc)
+            db.commit()
+
+            if getattr(profile, "auto_verify", True):
+                restore_service.run_auto_verify(db, backup, profile)
+        except Exception as e:
+            logger.exception("Backup %d failed", backup_id)
+            backup.status = BackupStatus.FAILED
+            backup.error_message = str(e)
+            backup.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            alert_service.send_user_alert(
+                db=db,
+                user_id=profile.user_id,
+                event_kind="backup_failure",
+                title="Backup Failed",
+                message=f"Backup #{backup_id} failed for profile '{profile.name}'.",
+                details={
+                    "Profile": profile.name,
+                    "Database": f"{profile.database_type.value}://{profile.host}:{profile.port}/{profile.database_name}",
+                    "Backup ID": str(backup_id),
+                    "Error": str(e)[:500],
+                },
+            )
+    finally:
+        db.close()
+
+
+def execute_restore_job(restore_id: int) -> None:
+    """Execute a restore job by ID using its own DB session and clear target_password afterward."""
+    db = SessionLocal()
+    try:
+        restore = db.query(Restore).filter(Restore.id == restore_id).first()
+        if not restore:
+            return
+
+        backup = db.query(Backup).filter(Backup.id == restore.backup_id).first()
+        if not backup:
+            restore.status = RestoreStatus.FAILED
+            restore.error_message = "Backup not found"
+            restore.target_password = None
+            restore.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            return
+
+        profile = db.query(BackupProfile).filter(BackupProfile.id == backup.profile_id).first()
+        if not profile:
+            restore.status = RestoreStatus.FAILED
+            restore.error_message = "Backup profile not found"
+            restore.target_password = None
+            restore.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            return
+
+        try:
+            if restore.status != RestoreStatus.IN_PROGRESS:
+                restore.status = RestoreStatus.IN_PROGRESS
+                restore.started_at = datetime.now(timezone.utc)
+            target_password = decrypt_password(restore.target_password or "")
+            db.commit()
+
+            restore_service.restore_backup(
+                backup=backup,
+                profile=profile,
+                target_host=restore.target_host,
+                target_port=restore.target_port,
+                target_database=restore.target_database,
+                target_username=restore.target_username,
+                target_password=target_password,
+                restore_id=restore.id,
+            )
+
+            restore.status = RestoreStatus.COMPLETED
+            restore.completed_at = datetime.now(timezone.utc)
+        except Exception as e:
+            logger.exception("Restore %d failed", restore_id)
+            restore.status = RestoreStatus.FAILED
+            restore.error_message = str(e)
+            restore.completed_at = datetime.now(timezone.utc)
+            alert_service.send_user_alert(
+                db=db,
+                user_id=profile.user_id,
+                event_kind="restore_failure",
+                title="Restore Failed",
+                message=f"Restore #{restore_id} failed for backup #{backup.id}.",
+                details={
+                    "Restore ID": str(restore_id),
+                    "Backup ID": str(backup.id),
+                    "Target": f"{restore.target_host}:{restore.target_port}/{restore.target_database}",
+                    "Error": str(e)[:500],
+                },
+            )
+        finally:
+            restore.target_password = None
+            db.commit()
+    finally:
+        db.close()
+
+
+def process_one_pending_job() -> bool:
+    """
+    Claim and execute one pending backup or restore job.
+    Returns True if a job was processed, False if both queues were empty.
+    """
+    db = SessionLocal()
+    try:
+        backup_id = claim_next_pending_backup(db)
+        if backup_id is None:
+            restore_id = claim_next_pending_restore(db)
+        else:
+            restore_id = None
+    finally:
+        db.close()
+
+    if backup_id is not None:
+        logger.info("Worker picked up backup job #%d", backup_id)
+        execute_backup_job(backup_id)
+        return True
+
+    if restore_id is not None:
+        logger.info("Worker picked up restore job #%d", restore_id)
+        execute_restore_job(restore_id)
+        return True
+
+    return False

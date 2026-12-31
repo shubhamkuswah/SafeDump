@@ -1,90 +1,21 @@
-import logging
-from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.auth import decrypt_password, encrypt_password, get_current_user
-from app.database import SessionLocal, get_db
+from app.auth import encrypt_password, get_current_user
+from app.config import settings
+from app.database import get_db
 from app.models import Backup, BackupProfile, BackupStatus, Restore, RestoreStatus, User
 from app.schemas import PaginatedResponse, RestoreCreate, RestoreResponse
-from app.services.alert_service import alert_service
-from app.services.restore_service import restore_service
+from app.services.job_runner import execute_restore_job
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
 def perform_restore_task(restore_id: int) -> None:
-    """Background task to perform the actual restore using its own DB session."""
-    db = SessionLocal()
-    try:
-        restore = db.query(Restore).filter(Restore.id == restore_id).first()
-        if not restore:
-            return
-
-        backup = db.query(Backup).filter(Backup.id == restore.backup_id).first()
-        if not backup:
-            restore.status = RestoreStatus.FAILED
-            restore.error_message = "Backup not found"
-            restore.target_password = None
-            restore.completed_at = datetime.now(timezone.utc)
-            db.commit()
-            return
-
-        profile = db.query(BackupProfile).filter(BackupProfile.id == backup.profile_id).first()
-        if not profile:
-            restore.status = RestoreStatus.FAILED
-            restore.error_message = "Backup profile not found"
-            restore.target_password = None
-            restore.completed_at = datetime.now(timezone.utc)
-            db.commit()
-            return
-
-        try:
-            restore.status = RestoreStatus.IN_PROGRESS
-            restore.started_at = datetime.now(timezone.utc)
-            target_password = decrypt_password(restore.target_password or "")
-            db.commit()
-
-            restore_service.restore_backup(
-                backup=backup,
-                profile=profile,
-                target_host=restore.target_host,
-                target_port=restore.target_port,
-                target_database=restore.target_database,
-                target_username=restore.target_username,
-                target_password=target_password,
-                restore_id=restore.id,
-            )
-
-            restore.status = RestoreStatus.COMPLETED
-            restore.completed_at = datetime.now(timezone.utc)
-        except Exception as e:
-            logger.exception("Restore %d failed", restore_id)
-            restore.status = RestoreStatus.FAILED
-            restore.error_message = str(e)
-            restore.completed_at = datetime.now(timezone.utc)
-            alert_service.send_user_alert(
-                db=db,
-                user_id=profile.user_id,
-                event_kind="restore_failure",
-                title="Restore Failed",
-                message=f"Restore #{restore_id} failed for backup #{backup.id}.",
-                details={
-                    "Restore ID": str(restore_id),
-                    "Backup ID": str(backup.id),
-                    "Target": f"{restore.target_host}:{restore.target_port}/{restore.target_database}",
-                    "Error": str(e)[:500],
-                },
-            )
-        finally:
-            # Never leave target database credentials persisted after restore finishes.
-            restore.target_password = None
-            db.commit()
-    finally:
-        db.close()
+    """Backward-compatible wrapper delegating to the shared job runner."""
+    execute_restore_job(restore_id)
 
 
 @router.post("", response_model=RestoreResponse, status_code=status.HTTP_201_CREATED)
@@ -94,7 +25,7 @@ async def create_restore(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Create a new restore from a completed backup."""
+    """Create a new restore job (picked up by the worker container or in-process in dev)."""
     backup = db.query(Backup).join(BackupProfile).filter(
         Backup.id == restore_data.backup_id,
         BackupProfile.user_id == current_user.id,
@@ -121,7 +52,8 @@ async def create_restore(
     db.commit()
     db.refresh(db_restore)
 
-    background_tasks.add_task(perform_restore_task, db_restore.id)
+    if settings.RUN_SCHEDULER_IN_API:
+        background_tasks.add_task(execute_restore_job, db_restore.id)
     return db_restore
 
 

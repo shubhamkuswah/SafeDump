@@ -5,7 +5,7 @@
 [![CI](https://github.com/shubhamkuswah/SafeDump/actions/workflows/ci.yml/badge.svg)](https://github.com/shubhamkuswah/SafeDump/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-SafeDump is a Docker-first backup and restore platform for teams who want reliable **PostgreSQL**, **MySQL**, and **MariaDB** backups stored in S3-compatible object storage (MinIO or AWS S3).
+SafeDump is a Docker-first backup and restore platform for teams who want reliable **PostgreSQL**, **MySQL**, **MariaDB**, and **MongoDB** backups stored in S3-compatible object storage (MinIO or AWS S3).
 
 ---
 
@@ -41,10 +41,10 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 - **Scheduled backups & retention:** Cron presets or custom expressions, pause/resume schedules, and daily automatic retention cleanup
 - **Credential security:** Fernet authenticated encryption for stored database credentials, transient encrypted restore passwords cleared after completion, and `MYSQL_PWD` env-based auth (no CLI password arguments)
 - **Web UI & REST API:** React + Vite 7 UI, JWT auth, server-side backup search/filtering/pagination, inline notes, profile cloning, connection testing, restore history, and authenticated system health monitoring
+- **Dedicated background worker & multi-worker scaling:** `safedump-worker` runs cron scheduling (single leader via PostgreSQL advisory lock), daily retention cleanup, and queued backup/restore execution (`SELECT ... FOR UPDATE SKIP LOCKED`), allowing `safedump-api` to scale safely to multiple workers (`--workers 2` in prod) with no Redis/Celery required
 - **Alembic migrations:** Versioned database migrations (`0001`–`0004`) alongside zero-friction startup bootstrap
 
 ### Roadmap
-- Dedicated background worker container (currently APScheduler runs in-process inside the API container)
 - Automated scheduled dry-run restores in ephemeral database containers
 - Redis / SQLite backup adapters
 
@@ -68,18 +68,20 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 │   React Web UI   │  (Dev server / Nginx in prod)
 └────────┬─────────┘
          │ HTTP / JWT
-┌────────▼─────────┐
-│   FastAPI API    │  + in-process APScheduler
-│  & Job Runners   │  (keep --workers 1)
-└───┬──────────┬───┘
-    │          │
-┌───▼───┐  ┌───▼──────────┐
-│Postgres│  │ MinIO / S3   │
-│Metadata│  │ Dump Storage │
-└────────┘  └──────────────┘
+┌────────▼─────────┐      ┌────────────────────────┐
+│   FastAPI API    │      │   safedump-worker      │
+│  (--workers N)   │      │  Advisory-lock leader  │
+└────────┬─────────┘      │  + SKIP LOCKED runner  │
+         │                └───────────┬────────────┘
+         └────────────┬───────────────┘
+                      │
+         ┌────────────▼───┐  ┌──────────────┐
+         │   PostgreSQL   │  │ MinIO / S3   │
+         │ Metadata/Queue │  │ Dump Storage │
+         └────────────────┘  └──────────────┘
 ```
 
-> **Scaling note:** Because APScheduler runs inside the FastAPI process, run a single API worker (`--workers 1`) to avoid duplicate scheduled backups.
+> **Scaling note:** API containers run with `RUN_SCHEDULER_IN_API=false` and are completely stateless, so you can scale `--workers` or replicas freely. You can also run multiple `safedump-worker` replicas: PostgreSQL `FOR UPDATE SKIP LOCKED` prevents duplicate job execution and `pg_try_advisory_lock` elects a single scheduler/retention leader. For standalone single-process development, leave `RUN_SCHEDULER_IN_API=true`.
 
 ---
 
@@ -160,7 +162,7 @@ docker compose up -d --build
 
 ### Production Deployment
 
-Use the production Compose override (sets `APP_ENV=production`, disables `--reload`, builds a static Nginx frontend, and pins `--workers 1`):
+Use the production Compose override (sets `APP_ENV=production`, disables `--reload`, builds a static Nginx frontend, runs `api` with `--workers 2`, and starts the dedicated `worker` container):
 
 ```bash
 # Generate required secrets

@@ -10,7 +10,8 @@ from sqlalchemy import String, cast, or_
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
-from app.database import SessionLocal, get_db
+from app.config import settings
+from app.database import get_db
 from app.models import Backup, BackupProfile, BackupStatus, User
 from app.schemas import (
     BackupCreate,
@@ -24,6 +25,7 @@ from app.schemas import (
 from app.services.alert_service import alert_service
 from app.services.backup_service import backup_service
 from app.services.encryption_service import decrypt_stream
+from app.services.job_runner import execute_backup_job
 from app.services.restore_service import restore_service
 
 logger = logging.getLogger(__name__)
@@ -31,58 +33,8 @@ router = APIRouter()
 
 
 def perform_backup_task(backup_id: int) -> None:
-    """Background task to perform the actual backup using its own DB session."""
-    db = SessionLocal()
-    try:
-        backup = db.query(Backup).filter(Backup.id == backup_id).first()
-        if not backup:
-            return
-
-        profile = db.query(BackupProfile).filter(BackupProfile.id == backup.profile_id).first()
-        if not profile:
-            backup.status = BackupStatus.FAILED
-            backup.error_message = "Backup profile not found"
-            backup.completed_at = datetime.now(timezone.utc)
-            db.commit()
-            return
-
-        try:
-            backup.status = BackupStatus.IN_PROGRESS
-            backup.started_at = datetime.now(timezone.utc)
-            db.commit()
-
-            s3_path, file_size, checksum = backup_service.create_backup(profile, backup_id)
-
-            backup.status = BackupStatus.COMPLETED
-            backup.file_path = s3_path
-            backup.file_size = file_size
-            backup.checksum = checksum
-            backup.completed_at = datetime.now(timezone.utc)
-            db.commit()
-
-            if getattr(profile, "auto_verify", True):
-                restore_service.run_auto_verify(db, backup, profile)
-        except Exception as e:
-            logger.exception("Backup %d failed", backup_id)
-            backup.status = BackupStatus.FAILED
-            backup.error_message = str(e)
-            backup.completed_at = datetime.now(timezone.utc)
-            db.commit()
-            alert_service.send_user_alert(
-                db=db,
-                user_id=profile.user_id,
-                event_kind="backup_failure",
-                title="Backup Failed",
-                message=f"Backup #{backup_id} failed for profile '{profile.name}'.",
-                details={
-                    "Profile": profile.name,
-                    "Database": f"{profile.database_type.value}://{profile.host}:{profile.port}/{profile.database_name}",
-                    "Backup ID": str(backup_id),
-                    "Error": str(e)[:500],
-                },
-            )
-    finally:
-        db.close()
+    """Backward-compatible wrapper delegating to the shared job runner."""
+    execute_backup_job(backup_id)
 
 
 @router.post("", response_model=BackupResponse, status_code=status.HTTP_201_CREATED)
@@ -92,7 +44,7 @@ async def create_backup(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Create a new backup for a profile."""
+    """Create a new backup job (picked up by the worker container or in-process in dev)."""
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == backup_data.profile_id,
         BackupProfile.user_id == current_user.id,
@@ -108,7 +60,8 @@ async def create_backup(
     db.commit()
     db.refresh(db_backup)
 
-    background_tasks.add_task(perform_backup_task, db_backup.id)
+    if settings.RUN_SCHEDULER_IN_API:
+        background_tasks.add_task(execute_backup_job, db_backup.id)
     return db_backup
 
 

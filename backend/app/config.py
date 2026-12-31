@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     # MySQL / MariaDB TLS setting
     MYSQL_SSL: bool = False
 
+    # Worker / Scheduler architecture
+    # Set to False when running the dedicated `python -m app.worker` container (default in Docker Compose).
+    RUN_SCHEDULER_IN_API: bool = True
+    WORKER_POLL_INTERVAL_SECONDS: float = 1.0
+    WORKER_SCHEDULE_SYNC_SECONDS: float = 10.0
+    WORKER_ADVISORY_LOCK_ID: int = 742091
+
     # Failure alerts (optional)
     ALERT_WEBHOOK_URL: str = ""  # Slack, Discord, or generic JSON webhook URL
     ALERT_EMAIL_TO: str = ""  # Comma-separated recipient email addresses
