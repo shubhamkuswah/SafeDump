@@ -20,6 +20,9 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 ### Backups, Integrity Verification & Dry-Run Test Restores
 ![SafeDump Backups](docs/screenshots/backups.png)
 
+### Backup Detail Drawer (SHA-256, Storage Key & TOC Validation)
+![SafeDump Backup Detail Drawer](docs/screenshots/backup-detail.png)
+
 ---
 
 ## Features

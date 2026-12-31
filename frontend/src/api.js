@@ -59,8 +59,9 @@ export const getBackups = ({ profileId, status, search, limit = 25, offset = 0 }
 };
 export const createBackup = (profileId) => api.post('/api/backups', { profile_id: profileId });
 export const deleteBackup = (id) => api.delete(`/api/backups/${id}`);
-export const downloadBackup = (id) =>
+export const downloadBackup = (id, raw = false) =>
   api.get(`/api/backups/${id}/download`, {
+    params: raw ? { raw: true } : undefined,
     responseType: 'blob',
   });
 export const verifyBackup = (id) => api.post(`/api/backups/${id}/verify`);

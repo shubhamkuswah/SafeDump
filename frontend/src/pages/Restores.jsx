@@ -1,28 +1,27 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'react-toastify';
+import { RotateCcw, ChevronLeft, ChevronRight, Loader2, AlertCircle, X } from 'lucide-react';
 import { getRestores } from '../api';
+import { StatusBadge } from '../components/StatusBadge';
+import { formatDateTime, formatRelativeTime } from '../utils';
 
 function Restores() {
   const [restores, setRestores] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  
-  // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [totalRestores, setTotalRestores] = useState(0);
+  const [errorModal, setErrorModal] = useState(null);
 
   const fetchRestores = useCallback(async () => {
     try {
       const offset = (currentPage - 1) * pageSize;
       const response = await getRestores(pageSize, offset);
-      setRestores(response.data.items);
-      setTotalRestores(response.data.total);
-      setError('');
+      setRestores(response.data.items || []);
+      setTotalRestores(response.data.total || 0);
     } catch (err) {
-      const errorMsg = err.response?.data?.detail || 'Failed to fetch restores';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+      toast.error(err.response?.data?.detail || 'Failed to fetch restores');
     } finally {
       setLoading(false);
     }
@@ -30,95 +29,96 @@ function Restores() {
 
   useEffect(() => {
     fetchRestores();
-    // Auto-refresh every 5 seconds to show progress
     const interval = setInterval(fetchRestores, 5000);
     return () => clearInterval(interval);
   }, [fetchRestores]);
 
-  const formatDate = (dateString) => {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleString();
-  };
+  const totalPages = Math.max(1, Math.ceil(totalRestores / pageSize));
 
   if (loading) {
-    return <div className="container">Loading restores...</div>;
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--text-muted)', padding: '32px 0' }}>
+        <Loader2 size={16} className="spinner" aria-hidden="true" />
+        <span>Loading restore history…</span>
+      </div>
+    );
   }
 
   return (
-    <div className="container">
-      <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        🔄 Restore History
-      </h1>
-
-      {error && <div className="error">{error}</div>}
-
-      {restores.length === 0 ? (
-        <div className="card">
-          <div className="empty-state">
-            <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>🔄</div>
-            <h3>No restore operations found</h3>
-            <p>Start a restore from the Backups page</p>
-          </div>
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Restore History</h1>
+          <p className="page-subtitle">Track every restore job, target database, and completion log.</p>
         </div>
-      ) : (
-        <div className="card">
-          <div style={{ overflowX: 'auto' }}>
-            <table className="table">
+        <div className="page-header-actions">
+          <span className="panel-meta">Auto-refreshes every 5s</span>
+        </div>
+      </div>
+
+      <div className="panel">
+        {restores.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">
+              <RotateCcw size={20} aria-hidden="true" />
+            </div>
+            <div className="empty-title">No restore operations yet</div>
+            <p className="empty-desc">
+              Pick any completed backup from the Backups page to restore it to the same or a new database.
+            </p>
+            <Link to="/backups" className="btn btn-primary btn-sm" style={{ marginTop: 4 }}>
+              Open backups
+            </Link>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
               <thead>
                 <tr>
                   <th>ID</th>
-                  <th>Backup ID</th>
-                  <th>Target Host</th>
-                  <th>Target Database</th>
+                  <th>Source Backup</th>
+                  <th>Target</th>
                   <th>Status</th>
-                  <th>Created</th>
+                  <th>Started</th>
                   <th>Completed</th>
-                  <th style={{ minWidth: '250px', maxWidth: '400px' }}>Error</th>
+                  <th className="align-right">Details</th>
                 </tr>
               </thead>
               <tbody>
                 {restores.map((restore) => (
                   <tr key={restore.id}>
-                    <td><strong>#{restore.id}</strong></td>
-                    <td>Backup #{restore.backup_id}</td>
-                    <td>{restore.target_host}:{restore.target_port}</td>
-                    <td><strong>{restore.target_database}</strong></td>
-                    <td>
-                      <span className={`badge badge-${
-                        restore.status === 'completed' ? 'success' :
-                        restore.status === 'failed' ? 'danger' :
-                        restore.status === 'in_progress' ? 'warning' : 'info'
-                      }`}>
-                        {restore.status === 'completed' ? '✓' : restore.status === 'failed' ? '✗' : '⏳'} {restore.status.replace('_', ' ')}
-                      </span>
+                    <td className="mono tabular" style={{ fontWeight: 500 }}>
+                      #{restore.id}
                     </td>
-                    <td style={{ color: 'var(--text-secondary)' }}>{formatDate(restore.created_at)}</td>
-                    <td style={{ color: 'var(--text-secondary)' }}>{formatDate(restore.completed_at)}</td>
-                    <td style={{ 
-                      color: restore.error_message ? '#ef4444' : 'var(--text-secondary)',
-                      maxWidth: '400px',
-                      wordWrap: 'break-word',
-                      whiteSpace: 'normal',
-                      fontSize: '0.85rem',
-                      lineHeight: '1.4'
-                    }}>
+                    <td>
+                      <Link to={`/backups?q=${restore.backup_id}`} className="mono">
+                        Backup #{restore.backup_id}
+                      </Link>
+                    </td>
+                    <td className="mono" style={{ fontSize: 12.5 }}>
+                      {restore.target_host}:{restore.target_port}/{restore.target_database}
+                    </td>
+                    <td>
+                      <StatusBadge status={restore.status} />
+                    </td>
+                    <td style={{ color: 'var(--text-muted)' }} title={formatDateTime(restore.created_at)}>
+                      {formatRelativeTime(restore.created_at)}
+                    </td>
+                    <td style={{ color: 'var(--text-muted)' }} title={formatDateTime(restore.completed_at)}>
+                      {restore.completed_at ? formatRelativeTime(restore.completed_at) : '—'}
+                    </td>
+                    <td className="align-right">
                       {restore.error_message ? (
-                        <details style={{ cursor: 'pointer' }}>
-                          <summary style={{ fontWeight: 600, marginBottom: '0.25rem' }}>
-                            ⚠️ Error Details
-                          </summary>
-                          <div style={{ 
-                            marginTop: '0.5rem',
-                            padding: '0.75rem',
-                            background: 'rgba(239, 68, 68, 0.1)',
-                            borderRadius: '8px',
-                            border: '1px solid rgba(239, 68, 68, 0.3)'
-                          }}>
-                            {restore.error_message}
-                          </div>
-                        </details>
+                        <button
+                          type="button"
+                          className="btn btn-danger-ghost btn-sm"
+                          onClick={() => setErrorModal(restore)}
+                        >
+                          <AlertCircle size={13} aria-hidden="true" />
+                          View error
+                        </button>
                       ) : (
-                        <span style={{ color: 'var(--text-secondary)' }}>-</span>
+                        <span style={{ color: 'var(--text-muted)' }}>—</span>
                       )}
                     </td>
                   </tr>
@@ -126,128 +126,87 @@ function Restores() {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Pagination Controls */}
-      {totalRestores > 0 && (
-        <div className="card" style={{ marginTop: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
-            {/* Page info and size selector */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-              <span style={{ fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>
-                Showing {((currentPage - 1) * pageSize) + 1} - {Math.min(currentPage * pageSize, totalRestores)} of {totalRestores}
+        {totalRestores > 0 && (
+          <div className="pagination">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span className="tabular">
+                {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, totalRestores)} of {totalRestores}
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <label style={{ fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>Per page:</label>
-                <select
-                  value={pageSize}
-                  onChange={(e) => {
-                    setPageSize(parseInt(e.target.value));
-                    setCurrentPage(1);
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid rgba(0,0,0,0.1)',
-                    fontSize: '14px'
-                  }}
-                >
-                  <option value={10}>10</option>
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                </select>
-              </div>
+              <select
+                className="select"
+                aria-label="Rows per page"
+                style={{ width: 'auto', padding: '4px 8px', fontSize: 12.5 }}
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(parseInt(e.target.value, 10));
+                  setCurrentPage(1);
+                }}
+              >
+                <option value={10}>10 / page</option>
+                <option value={25}>25 / page</option>
+                <option value={50}>50 / page</option>
+                <option value={100}>100 / page</option>
+              </select>
             </div>
+            <div className="pagination-controls">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={currentPage <= 1}
+                onClick={() => setCurrentPage((p) => p - 1)}
+              >
+                <ChevronLeft size={14} aria-hidden="true" />
+                Prev
+              </button>
+              <span className="tabular" style={{ padding: '0 8px' }}>
+                {currentPage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={currentPage >= totalPages}
+                onClick={() => setCurrentPage((p) => p + 1)}
+              >
+                Next
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
 
-            {/* Pagination buttons */}
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+      {errorModal && (
+        <div
+          className="overlay-backdrop centered"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setErrorModal(null)}
+        >
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 className="modal-title">Restore #{errorModal.id} Error Log</h2>
               <button
-                onClick={() => setCurrentPage(1)}
-                disabled={currentPage === 1}
-                className="btn btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '13px' }}
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => setErrorModal(null)}
+                aria-label="Close modal"
               >
-                ⏮ First
+                <X size={16} aria-hidden="true" />
               </button>
-              <button
-                onClick={() => setCurrentPage(currentPage - 1)}
-                disabled={currentPage === 1}
-                className="btn btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '13px' }}
-              >
-                ◀ Previous
-              </button>
-              
-              {/* Page numbers */}
-              <div style={{ display: 'flex', gap: '4px' }}>
-                {(() => {
-                  const totalPages = Math.ceil(totalRestores / pageSize);
-                  const pages = [];
-                  const maxVisible = 5;
-                  
-                  let startPage = Math.max(1, currentPage - Math.floor(maxVisible / 2));
-                  let endPage = Math.min(totalPages, startPage + maxVisible - 1);
-                  
-                  if (endPage - startPage < maxVisible - 1) {
-                    startPage = Math.max(1, endPage - maxVisible + 1);
-                  }
-                  
-                  for (let i = startPage; i <= endPage; i++) {
-                    pages.push(
-                      <button
-                        key={i}
-                        onClick={() => setCurrentPage(i)}
-                        className={`btn ${i === currentPage ? 'btn-primary' : 'btn-secondary'}`}
-                        style={{
-                          padding: '6px 12px',
-                          fontSize: '13px',
-                          minWidth: '36px',
-                          fontWeight: i === currentPage ? '600' : '400'
-                        }}
-                      >
-                        {i}
-                      </button>
-                    );
-                  }
-                  return pages;
-                })()}
-              </div>
-              
-              <button
-                onClick={() => setCurrentPage(currentPage + 1)}
-                disabled={currentPage >= Math.ceil(totalRestores / pageSize)}
-                className="btn btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '13px' }}
-              >
-                Next ▶
-              </button>
-              <button
-                onClick={() => setCurrentPage(Math.ceil(totalRestores / pageSize))}
-                disabled={currentPage >= Math.ceil(totalRestores / pageSize)}
-                className="btn btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '13px' }}
-              >
-                Last ⏭
+            </div>
+            <div className="modal-body">
+              <pre className="code-block">{errorModal.error_message}</pre>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary" onClick={() => setErrorModal(null)}>
+                Close
               </button>
             </div>
           </div>
         </div>
       )}
-
-      <div style={{ 
-        marginTop: '1.5rem', 
-        padding: '1rem',
-        background: 'rgba(255, 255, 255, 0.9)',
-        borderRadius: '12px',
-        textAlign: 'center',
-        color: 'var(--text-secondary)',
-        fontSize: '0.9rem',
-        fontWeight: 500
-      }}>
-        🔄 Auto-refreshing every 5 seconds...
-      </div>
     </div>
   );
 }

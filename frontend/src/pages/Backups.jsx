@@ -1,5 +1,26 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
+import {
+  Search,
+  RotateCcw,
+  MoreHorizontal,
+  ShieldCheck,
+  FlaskConical,
+  Download,
+  Lock,
+  Trash2,
+  Eye,
+  X,
+  Copy,
+  Check,
+  Loader2,
+  Archive,
+  Plus,
+  ChevronLeft,
+  ChevronRight,
+  AlertTriangle,
+} from 'lucide-react';
 import {
   getProfiles,
   getBackups,
@@ -11,27 +32,60 @@ import {
   dryRunRestore,
   updateBackupNotes,
 } from '../api';
+import { StatusBadge } from '../components/StatusBadge';
+import ConfirmModal from '../components/ConfirmModal';
+import {
+  dbLabel,
+  formatBytes,
+  formatDateTime,
+  formatRelativeTime,
+  parseDryRunDetails,
+} from '../utils';
+
+function CopyButton({ value, label = 'Copy' }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error('Copy failed');
+    }
+  };
+  return (
+    <button
+      type="button"
+      className="btn btn-ghost btn-icon"
+      style={{ width: 24, height: 24, padding: 3 }}
+      onClick={handleCopy}
+      aria-label={label}
+      title={label}
+    >
+      {copied ? <Check size={13} style={{ color: 'var(--accent-text)' }} /> : <Copy size={13} />}
+    </button>
+  );
+}
 
 function Backups() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [profiles, setProfiles] = useState([]);
   const [backups, setBackups] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  const [showRestoreForm, setShowRestoreForm] = useState(false);
-  const [selectedBackup, setSelectedBackup] = useState(null);
-  const [editingNotes, setEditingNotes] = useState(null);
-  const [verifyingId, setVerifyingId] = useState(null);
-  const [dryRunningId, setDryRunningId] = useState(null);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [profileFilter, setProfileFilter] = useState('all');
-
-  // Pagination state
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
   const [totalBackups, setTotalBackups] = useState(0);
+  const [loading, setLoading] = useState(true);
 
+  const searchTerm = searchParams.get('q') || '';
+  const statusFilter = searchParams.get('status') || 'all';
+  const profileFilter = searchParams.get('profile') || 'all';
+  const currentPage = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+  const pageSize = parseInt(searchParams.get('limit') || '25', 10) || 25;
+
+  const [openMenuId, setOpenMenuId] = useState(null);
+  const [detailBackup, setDetailBackup] = useState(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+
+  const [restoreBackup, setRestoreBackup] = useState(null);
   const [restoreData, setRestoreData] = useState({
     target_host: '',
     target_port: 5432,
@@ -39,6 +93,24 @@ function Backups() {
     target_username: '',
     target_password: '',
   });
+  const [submittingRestore, setSubmittingRestore] = useState(false);
+
+  const [verifyingId, setVerifyingId] = useState(null);
+  const [dryRunningId, setDryRunningId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [creatingProfileId, setCreatingProfileId] = useState('');
+
+  const menuContainerRef = useRef(null);
+
+  const updateParams = (patch) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === '' || v === 'all' || v === null || v === undefined) next.delete(k);
+      else next.set(k, String(v));
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   const loadData = useCallback(async () => {
     try {
@@ -53,13 +125,14 @@ function Backups() {
           offset,
         }),
       ]);
-      setProfiles(profilesRes.data);
-      setBackups(backupsRes.data.items || []);
+      const profList = profilesRes.data || [];
+      const items = backupsRes.data.items || [];
+      setProfiles(profList);
+      setBackups(items);
       setTotalBackups(backupsRes.data.total || 0);
-    } catch (err) {
-      const errorMsg = 'Failed to load data';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+      setDetailBackup((prev) => (prev ? items.find((i) => i.id === prev.id) || prev : null));
+    } catch {
+      toast.error('Failed to load backups');
     } finally {
       setLoading(false);
     }
@@ -71,728 +144,850 @@ function Backups() {
     return () => clearInterval(interval);
   }, [loadData]);
 
-  const handleCreateBackup = async (profileId) => {
-    setError('');
-    setSuccess('');
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target)) {
+        setOpenMenuId(null);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setOpenMenuId(null);
+        setDetailBackup(null);
+        setRestoreBackup(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
 
+  const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
+
+  const openDetails = (backup) => {
+    setOpenMenuId(null);
+    setDetailBackup(backup);
+    setNoteDraft(backup.notes || '');
+  };
+
+  const openRestoreModal = (backup) => {
+    setOpenMenuId(null);
+    const src = profileMap.get(backup.profile_id);
+    setRestoreBackup(backup);
+    setRestoreData({
+      target_host: '',
+      target_port: src?.database_type === 'postgresql' ? 5432 : 3306,
+      target_database: '',
+      target_username: '',
+      target_password: '',
+    });
+  };
+
+  const prefillFromSource = () => {
+    if (!restoreBackup) return;
+    const src = profileMap.get(restoreBackup.profile_id);
+    if (!src) return;
+    setRestoreData((prev) => ({
+      ...prev,
+      target_host: src.host,
+      target_port: src.port,
+      target_database: src.database_name,
+      target_username: src.username,
+    }));
+  };
+
+  const handleRunNewBackup = async () => {
+    const targetId = creatingProfileId || (profiles[0] ? String(profiles[0].id) : '');
+    if (!targetId) return;
     try {
-      await createBackup(profileId);
-      const successMsg = 'Backup started successfully';
-      setSuccess(successMsg);
-      toast.success(`🚀 ${successMsg}`);
+      await createBackup(parseInt(targetId, 10));
+      toast.success('Backup started');
       loadData();
     } catch (err) {
-      const errorMsg = err.response?.data?.detail || 'Failed to start backup';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+      toast.error(err.response?.data?.detail || 'Failed to start backup');
     }
   };
 
-  const handleDeleteBackup = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this backup?')) return;
-
-    try {
-      await deleteBackup(id);
-      const successMsg = 'Backup deleted successfully';
-      setSuccess(successMsg);
-      toast.success(`🗑️ ${successMsg}`);
-      loadData();
-    } catch (err) {
-      const errorMsg = 'Failed to delete backup';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
-    }
-  };
-
-  const handleRestore = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    try {
-      await createRestore({
-        backup_id: selectedBackup.id,
-        ...restoreData
-      });
-      const successMsg = 'Restore started successfully';
-      setSuccess(successMsg);
-      toast.success(`🔄 ${successMsg}`);
-      setShowRestoreForm(false);
-      setSelectedBackup(null);
-      setRestoreData({
-        target_host: '',
-        target_port: 5432,
-        target_database: '',
-        target_username: '',
-        target_password: '',
-      });
-    } catch (err) {
-      const errorMsg = err.response?.data?.detail || 'Failed to start restore';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
-    }
-  };
-
-  const handleDownloadBackup = async (backup) => {
-    try {
-      const response = await downloadBackup(backup.id);
-      
-      // Create blob from response data
-      const blob = new Blob([response.data]);
-      const url = window.URL.createObjectURL(blob);
-      
-      // Create download link and trigger download
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = backup.file_path ? backup.file_path.split('/').pop() : `backup-${backup.id}.sql.gz`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      
-      // Clean up
-      window.URL.revokeObjectURL(url);
-      
-      const successMsg = 'Download started successfully';
-      setSuccess(successMsg);
-      toast.success(`⬇️ ${successMsg}`);
-    } catch (err) {
-      const errorMsg = err.response?.data?.detail || 'Failed to download backup';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
-    }
-  };
-
-  const handleVerifyBackup = async (backup) => {
+  const handleVerify = async (backup) => {
+    setOpenMenuId(null);
     setVerifyingId(backup.id);
-    setError('');
-    setSuccess('');
     try {
       const res = await verifyBackup(backup.id);
-      if (res.data.verified) {
-        setSuccess(res.data.message);
-        toast.success(`✅ Backup #${backup.id}: ${res.data.message}`);
-      } else {
-        setError(res.data.message);
-        toast.error(`❌ Backup #${backup.id}: ${res.data.message}`);
-      }
+      if (res.data.verified) toast.success(`Backup #${backup.id}: ${res.data.message}`);
+      else toast.error(`Backup #${backup.id}: ${res.data.message}`);
       loadData();
     } catch (err) {
-      const errorMsg = err.response?.data?.detail || 'Failed to verify backup';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+      toast.error(err.response?.data?.detail || 'Verification failed');
     } finally {
       setVerifyingId(null);
     }
   };
 
-  const handleDryRunBackup = async (backup) => {
+  const handleDryRun = async (backup) => {
+    setOpenMenuId(null);
     setDryRunningId(backup.id);
-    setError('');
-    setSuccess('');
     try {
       const res = await dryRunRestore(backup.id);
-      if (res.data.passed) {
-        setSuccess(res.data.message);
-        toast.success(`🧪 Backup #${backup.id}: ${res.data.message}`);
-      } else {
-        setError(res.data.message);
-        toast.error(`❌ Backup #${backup.id}: ${res.data.message}`);
-      }
+      if (res.data.passed) toast.success(`Backup #${backup.id}: ${res.data.message}`);
+      else toast.error(`Backup #${backup.id}: ${res.data.message}`);
       loadData();
     } catch (err) {
-      const errorMsg = err.response?.data?.detail || 'Dry-run restore failed';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+      toast.error(err.response?.data?.detail || 'Dry-run failed');
     } finally {
       setDryRunningId(null);
     }
   };
 
-  const handleSaveNotes = async (backupId, notes) => {
+  const handleDownload = async (backup, raw = false) => {
+    setOpenMenuId(null);
     try {
-      await updateBackupNotes(backupId, notes);
-      const successMsg = 'Notes updated successfully';
-      setSuccess(successMsg);
-      toast.success(`📝 ${successMsg}`);
-      setEditingNotes(null);
-      loadData();
+      const response = await downloadBackup(backup.id, raw);
+      const blob = new Blob([response.data]);
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      let filename = backup.file_path ? backup.file_path.split('/').pop() : `backup-${backup.id}.dump`;
+      if (!raw && filename.endsWith('.enc')) filename = filename.slice(0, -4);
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      toast.success(`Downloading ${filename}`);
     } catch (err) {
-      const errorMsg = 'Failed to update notes';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+      toast.error(err.response?.data?.detail || 'Download failed');
     }
   };
 
+  const handleSaveNote = async () => {
+    if (!detailBackup) return;
+    setSavingNote(true);
+    try {
+      await updateBackupNotes(detailBackup.id, noteDraft);
+      toast.success('Notes saved');
+      loadData();
+    } catch {
+      toast.error('Failed to save notes');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleRestoreSubmit = async (e) => {
+    e.preventDefault();
+    if (!restoreBackup) return;
+    setSubmittingRestore(true);
+    try {
+      await createRestore({ backup_id: restoreBackup.id, ...restoreData });
+      toast.success(`Restore started for backup #${restoreBackup.id}`);
+      setRestoreBackup(null);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to start restore');
+    } finally {
+      setSubmittingRestore(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteBackup(deleteTarget.id);
+      toast.success(`Deleted backup #${deleteTarget.id}`);
+      if (detailBackup?.id === deleteTarget.id) setDetailBackup(null);
+      setDeleteTarget(null);
+      loadData();
+    } catch {
+      toast.error('Failed to delete backup');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const totalPages = Math.max(1, Math.ceil(totalBackups / pageSize));
+  const restoreSource = restoreBackup ? profileMap.get(restoreBackup.profile_id) : null;
+  const targetsSourceDb = Boolean(
+    restoreSource &&
+      restoreData.target_host.trim().toLowerCase() === restoreSource.host.toLowerCase() &&
+      Number(restoreData.target_port) === Number(restoreSource.port) &&
+      restoreData.target_database.trim() === restoreSource.database_name
+  );
+
   if (loading) {
-    return <div className="container"><div className="loading">Loading...</div></div>;
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--text-muted)', padding: '32px 0' }}>
+        <Loader2 size={16} className="spinner" aria-hidden="true" />
+        <span>Loading backups…</span>
+      </div>
+    );
   }
 
   return (
-    <div className="container">
-      <h1>💾 Backups</h1>
-
-      {error && <div className="error">{error}</div>}
-      {success && <div className="success">{success}</div>}
-
-      {/* Search and Filter Section */}
-      <div className="card" style={{ marginBottom: '24px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '16px', alignItems: 'end' }}>
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>🔍 Search by ID or Notes</label>
-            <input
-              type="text"
-              placeholder="Search backups..."
-              value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
-              }}
-            />
-          </div>
-          
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Filter by Status</label>
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Backups</h1>
+          <p className="page-subtitle">Inspect archives, verify SHA-256 checksums, test restores, and restore snapshots.</p>
+        </div>
+        {profiles.length > 0 && (
+          <div className="page-header-actions">
             <select
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setCurrentPage(1);
-              }}
+              className="select"
+              style={{ width: 'auto', minWidth: 180 }}
+              aria-label="Profile to back up"
+              value={creatingProfileId || String(profiles[0]?.id || '')}
+              onChange={(e) => setCreatingProfileId(e.target.value)}
             >
-              <option value="all">All Statuses</option>
-              <option value="completed">✓ Completed</option>
-              <option value="in_progress">⏳ In Progress</option>
-              <option value="failed">✗ Failed</option>
-              <option value="pending">⏸️ Pending</option>
-            </select>
-          </div>
-          
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Filter by Profile</label>
-            <select
-              value={profileFilter}
-              onChange={(e) => {
-                setProfileFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-            >
-              <option value="all">All Profiles</option>
-              {profiles.map(profile => (
-                <option key={profile.id} value={profile.id}>{profile.name}</option>
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
               ))}
             </select>
-          </div>
-        </div>
-        
-        {(searchTerm || statusFilter !== 'all' || profileFilter !== 'all') && (
-          <div style={{ marginTop: '12px', fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>
-            Showing {backups.length} of {totalBackups} matching backups
-            {(searchTerm || statusFilter !== 'all' || profileFilter !== 'all') && (
-              <button
-                onClick={() => {
-                  setSearchTerm('');
-                  setStatusFilter('all');
-                  setProfileFilter('all');
-                  setCurrentPage(1);
-                }}
-                style={{
-                  marginLeft: '12px',
-                  padding: '4px 10px',
-                  fontSize: '12px',
-                  border: 'none',
-                  background: 'rgba(102, 126, 234, 0.1)',
-                  color: '#667eea',
-                  borderRadius: '6px',
-                  cursor: 'pointer'
-                }}
-              >
-                ✖ Clear filters
-              </button>
-            )}
+            <button type="button" className="btn btn-primary" onClick={handleRunNewBackup}>
+              <Plus size={15} aria-hidden="true" />
+              Run backup
+            </button>
           </div>
         )}
       </div>
 
-      {showRestoreForm && selectedBackup && (
-        <div className="card">
-          <h2>🔄 Restore Backup #{selectedBackup.id}</h2>
-          <form onSubmit={handleRestore}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <div className="form-group">
-                <label>Target Host</label>
-                <input
-                  type="text"
-                  value={restoreData.target_host}
-                  onChange={(e) => setRestoreData({ ...restoreData, target_host: e.target.value })}
-                  required
-                />
-              </div>
+      <div className="panel" ref={menuContainerRef}>
+        <div className="toolbar">
+          <div className="input-with-icon toolbar-search">
+            <span className="input-icon" aria-hidden="true">
+              <Search size={14} />
+            </span>
+            <input
+              type="text"
+              className="input"
+              aria-label="Search backups by ID or notes"
+              placeholder="Search ID or notes…"
+              value={searchTerm}
+              onChange={(e) => updateParams({ q: e.target.value, page: 1 })}
+            />
+          </div>
 
-              <div className="form-group">
-                <label>Target Port</label>
-                <input
-                  type="number"
-                  value={restoreData.target_port}
-                  onChange={(e) => setRestoreData({ ...restoreData, target_port: parseInt(e.target.value) })}
-                  required
-                />
-              </div>
-            </div>
+          <select
+            className="select toolbar-select"
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => updateParams({ status: e.target.value, page: 1 })}
+          >
+            <option value="all">All statuses</option>
+            <option value="completed">Completed</option>
+            <option value="in_progress">In progress</option>
+            <option value="pending">Pending</option>
+            <option value="failed">Failed</option>
+          </select>
 
-            <div className="form-group">
-              <label>Target Database</label>
-              <input
-                type="text"
-                value={restoreData.target_database}
-                onChange={(e) => setRestoreData({ ...restoreData, target_database: e.target.value })}
-                required
-              />
-            </div>
+          <select
+            className="select toolbar-select"
+            aria-label="Filter by profile"
+            value={profileFilter}
+            onChange={(e) => updateParams({ profile: e.target.value, page: 1 })}
+          >
+            <option value="all">All profiles</option>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <div className="form-group">
-                <label>Target Username</label>
-                <input
-                  type="text"
-                  value={restoreData.target_username}
-                  onChange={(e) => setRestoreData({ ...restoreData, target_username: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Target Password</label>
-                <input
-                  type="password"
-                  value={restoreData.target_password}
-                  onChange={(e) => setRestoreData({ ...restoreData, target_password: e.target.value })}
-                  required
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <button type="submit" className="btn btn-success">▶️ Start Restore</button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setShowRestoreForm(false);
-                  setSelectedBackup(null);
-                }}
-              >
-                ✖ Cancel
-              </button>
-            </div>
-          </form>
+          {(searchTerm || statusFilter !== 'all' || profileFilter !== 'all') && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => updateParams({ q: '', status: 'all', profile: 'all', page: 1 })}
+            >
+              Reset
+            </button>
+          )}
         </div>
-      )}
 
-      {profiles.map(profile => {
-        const profileBackups = backups.filter(b => b.profile_id === profile.id);
-        
-        // Skip profiles with no matching backups when filters are active
-        if (profileBackups.length === 0 && (searchTerm || statusFilter !== 'all' || profileFilter !== 'all')) {
-          return null;
-        }
-        
-        return (
-          <div key={profile.id} className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                💼 {profile.name}
-                <span style={{ fontSize: '14px', fontWeight: '400', color: 'rgba(0,0,0,0.5)' }}>
-                  ({profileBackups.length} {profileBackups.length === 1 ? 'backup' : 'backups'})
-                </span>
-              </h2>
-              <button
-                className="btn btn-primary"
-                onClick={() => handleCreateBackup(profile.id)}
-              >
-                ➕ Create Backup
-              </button>
+        {backups.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">
+              <Archive size={20} aria-hidden="true" />
             </div>
-
-            {profileBackups.length === 0 ? (
-              <div className="empty-state">
-                <div style={{ fontSize: '48px', marginBottom: '12px' }}>📦</div>
-                <p>No backups yet for this profile</p>
-              </div>
-            ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>ID</th>
-                      <th>Status</th>
-                      <th>Integrity</th>
-                      <th>Size</th>
-                      <th>Notes</th>
-                      <th>Created</th>
-                      <th>Completed</th>
-                      <th>Error</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                  {profileBackups.map(backup => (
-                    <tr key={backup.id}>
-                      <td><strong>#{backup.id}</strong></td>
-                      <td>
-                        <span className={`badge badge-${
-                          backup.status === 'completed' ? 'success' :
-                          backup.status === 'failed' ? 'danger' :
-                          backup.status === 'in_progress' ? 'warning' : 'info'
-                        }`} style={{ whiteSpace: 'nowrap' }}>
-                          {backup.status === 'completed' ? '✓ ' : backup.status === 'failed' ? '✗ ' : backup.status === 'in_progress' ? '⏳ ' : ''}
-                          {backup.status.replace('_', ' ')}
-                        </span>
+            <div className="empty-title">No matching backups</div>
+            <p className="empty-desc">
+              {profiles.length === 0
+                ? 'Create a database profile first to run your first backup.'
+                : 'Try clearing filters or trigger a new backup above.'}
+            </p>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Profile</th>
+                  <th>Status</th>
+                  <th>Protection</th>
+                  <th>Size</th>
+                  <th>Notes</th>
+                  <th>Created</th>
+                  <th className="align-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {backups.map((backup) => {
+                  const profile = profileMap.get(backup.profile_id);
+                  const isBusy = verifyingId === backup.id || dryRunningId === backup.id;
+                  const isEncrypted = Boolean(backup.file_path?.endsWith('.enc'));
+                  return (
+                    <tr
+                      key={backup.id}
+                      className="clickable"
+                      onClick={() => openDetails(backup)}
+                    >
+                      <td className="mono tabular" style={{ fontWeight: 500 }}>
+                        #{backup.id}
                       </td>
-                      <td style={{ fontSize: '12px' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}>
-                          {backup.file_path && backup.file_path.endsWith('.enc') && (
-                            <span
-                              className="badge badge-info"
-                              style={{ padding: '2px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
-                              title="Encrypted at rest with streaming AES-256-GCM"
-                            >
-                              🔒 AES-256
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {profile && (
+                            <span className={`db-chip ${profile.database_type}`}>
+                              {dbLabel(profile.database_type)}
+                            </span>
+                          )}
+                          <span className="truncate" style={{ maxWidth: 190 }}>
+                            {profile?.name || `Profile #${backup.profile_id}`}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <StatusBadge status={backup.status} />
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {isEncrypted && (
+                            <span className="badge badge-info">
+                              <Lock size={11} aria-hidden="true" />
+                              AES-256
                             </span>
                           )}
                           {backup.dry_run_status === 'passed' ? (
-                            <span
-                              className="badge badge-success"
-                              style={{ padding: '2px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
-                              title={`Dry-run passed ${backup.dry_run_at ? new Date(backup.dry_run_at).toLocaleString() : ''}${backup.dry_run_details ? `\n${backup.dry_run_details}` : ''}`}
-                            >
-                              🧪 Tested
+                            <span className="badge badge-success">
+                              <FlaskConical size={11} aria-hidden="true" />
+                              Tested
                             </span>
                           ) : backup.dry_run_status === 'failed' ? (
-                            <span
-                              className="badge badge-danger"
-                              style={{ padding: '2px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
-                              title={`Dry-run failed ${backup.dry_run_at ? new Date(backup.dry_run_at).toLocaleString() : ''}${backup.dry_run_details ? `\n${backup.dry_run_details}` : ''}`}
-                            >
-                              ✗ Test Failed
+                            <span className="badge badge-danger">
+                              <FlaskConical size={11} aria-hidden="true" />
+                              Test failed
                             </span>
                           ) : backup.verified_at ? (
-                            <span
-                              className="badge badge-success"
-                              style={{ padding: '2px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
-                              title={`Verified ${new Date(backup.verified_at).toLocaleString()}${backup.checksum ? `\nSHA-256: ${backup.checksum}` : ''}`}
-                            >
-                              ✓ Verified
+                            <span className="badge badge-success">
+                              <ShieldCheck size={11} aria-hidden="true" />
+                              Verified
                             </span>
                           ) : backup.checksum ? (
-                            <span
-                              style={{ color: '#6b7280', fontFamily: 'monospace' }}
-                              title={`SHA-256: ${backup.checksum}`}
-                            >
+                            <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                               {backup.checksum.slice(0, 8)}…
                             </span>
                           ) : (
-                            <span style={{ color: 'rgba(0,0,0,0.4)' }}>—</span>
+                            <span style={{ color: 'var(--text-muted)' }}>—</span>
                           )}
                         </div>
                       </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        {backup.file_size
-                          ? backup.file_size < 1024 * 1024
-                            ? `${(backup.file_size / 1024).toFixed(1)} KB`
-                            : `${(backup.file_size / 1024 / 1024).toFixed(2)} MB`
-                          : '—'}
+                      <td className="tabular" style={{ whiteSpace: 'nowrap' }}>
+                        {backup.file_size ? formatBytes(backup.file_size) : '—'}
                       </td>
-                      <td style={{ maxWidth: '250px' }}>
-                        {editingNotes === backup.id ? (
-                          <div style={{ display: 'flex', gap: '4px' }}>
-                            <input
-                              type="text"
-                              defaultValue={backup.notes || ''}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  handleSaveNotes(backup.id, e.target.value);
-                                } else if (e.key === 'Escape') {
-                                  setEditingNotes(null);
-                                }
-                              }}
-                              autoFocus
-                              style={{ 
-                                fontSize: '13px', 
-                                padding: '4px 8px',
-                                border: '1px solid #667eea',
-                                borderRadius: '4px',
-                                flex: 1
-                              }}
-                            />
-                            <button
-                              onClick={(e) => {
-                                const input = e.target.previousSibling;
-                                handleSaveNotes(backup.id, input.value);
-                              }}
-                              style={{
-                                padding: '4px 8px',
-                                fontSize: '12px',
-                                background: '#10b981',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '4px',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              ✓
-                            </button>
-                            <button
-                              onClick={() => setEditingNotes(null)}
-                              style={{
-                                padding: '4px 8px',
-                                fontSize: '12px',
-                                background: '#ef4444',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '4px',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              ✗
-                            </button>
-                          </div>
-                        ) : (
-                          <div
-                            onClick={() => setEditingNotes(backup.id)}
-                            style={{
-                              cursor: 'pointer',
-                              padding: '4px 8px',
-                              borderRadius: '4px',
-                              fontSize: '13px',
-                              color: backup.notes ? '#000' : 'rgba(0,0,0,0.4)',
-                              border: '1px solid transparent',
-                              transition: 'all 0.2s'
-                            }}
-                            onMouseEnter={(e) => {
-                              e.target.style.border = '1px solid rgba(102, 126, 234, 0.3)';
-                              e.target.style.background = 'rgba(102, 126, 234, 0.05)';
-                            }}
-                            onMouseLeave={(e) => {
-                              e.target.style.border = '1px solid transparent';
-                              e.target.style.background = 'transparent';
-                            }}
-                            title="Click to edit notes"
-                          >
-                            {backup.notes || '📝 Add notes...'}
-                          </div>
-                        )}
+                      <td style={{ maxWidth: 180 }}>
+                        <span className="truncate" style={{ display: 'block', color: backup.notes ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+                          {backup.notes || '—'}
+                        </span>
                       </td>
-                      <td style={{ fontSize: '13px' }}>{new Date(backup.created_at).toLocaleString()}</td>
-                      <td style={{ fontSize: '13px' }}>{backup.completed_at ? new Date(backup.completed_at).toLocaleString() : '—'}</td>
-                      <td style={{ maxWidth: '400px' }}>
-                        {backup.error_message ? (
-                          <details style={{ cursor: 'pointer' }}>
-                            <summary style={{ 
-                              color: '#ef4444', 
-                              fontWeight: '500',
-                              fontSize: '13px',
-                              padding: '4px',
-                              borderRadius: '4px',
-                              display: 'inline-block'
-                            }}>
-                              ⚠️ Error Details
-                            </summary>
-                            <div style={{
-                              marginTop: '8px',
-                              padding: '10px',
-                              backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                              border: '1px solid rgba(239, 68, 68, 0.2)',
-                              borderRadius: '6px',
-                              fontSize: '12px',
-                              color: '#dc2626',
-                              wordWrap: 'break-word',
-                              whiteSpace: 'normal',
-                              maxWidth: '400px'
-                            }}>
-                              {backup.error_message}
-                            </div>
-                          </details>
-                        ) : (
-                          <span style={{ color: 'rgba(0,0,0,0.4)' }}>—</span>
-                        )}
+                      <td style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }} title={formatDateTime(backup.created_at)}>
+                        {formatRelativeTime(backup.created_at)}
                       </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <td className="align-right" onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           {backup.status === 'completed' && (
-                            <>
-                              <button
-                                className="btn btn-secondary"
-                                onClick={() => handleVerifyBackup(backup)}
-                                disabled={verifyingId === backup.id}
-                                style={{ padding: '6px 12px', fontSize: '13px' }}
-                                title="Verify SHA-256 checksum in storage"
-                              >
-                                {verifyingId === backup.id ? '⏳ Checking...' : '🔍 Verify'}
-                              </button>
-                              <button
-                                className="btn btn-warning"
-                                onClick={() => handleDryRunBackup(backup)}
-                                disabled={dryRunningId === backup.id}
-                                style={{ padding: '6px 12px', fontSize: '13px' }}
-                                title="Decrypt, decompress, and validate archive structure"
-                              >
-                                {dryRunningId === backup.id ? '⏳ Testing...' : '🧪 Dry Run'}
-                              </button>
-                              <button
-                                className="btn btn-primary"
-                                onClick={() => handleDownloadBackup(backup)}
-                                style={{ padding: '6px 12px', fontSize: '13px' }}
-                                title="Download backup file"
-                              >
-                                ⬇️ Download
-                              </button>
-                              <button
-                                className="btn btn-success"
-                                onClick={() => {
-                                  setSelectedBackup(backup);
-                                  setShowRestoreForm(true);
-                                }}
-                                style={{ padding: '6px 12px', fontSize: '13px' }}
-                              >
-                                🔄 Restore
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => openRestoreModal(backup)}
+                            >
+                              <RotateCcw size={13} aria-hidden="true" />
+                              Restore
+                            </button>
                           )}
-                          <button
-                            className="btn btn-danger"
-                            onClick={() => handleDeleteBackup(backup.id)}
-                            style={{ padding: '6px 12px', fontSize: '13px' }}
-                          >
-                            🗑️ Delete
-                          </button>
+
+                          <div className="menu-wrap">
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              aria-label={`More actions for backup ${backup.id}`}
+                              aria-expanded={openMenuId === backup.id}
+                              onClick={() => setOpenMenuId((prev) => (prev === backup.id ? null : backup.id))}
+                            >
+                              {isBusy ? (
+                                <Loader2 size={15} className="spinner" aria-hidden="true" />
+                              ) : (
+                                <MoreHorizontal size={15} aria-hidden="true" />
+                              )}
+                            </button>
+
+                            {openMenuId === backup.id && (
+                              <div className="menu-popover" role="menu">
+                                <button
+                                  type="button"
+                                  className="menu-item"
+                                  role="menuitem"
+                                  onClick={() => openDetails(backup)}
+                                >
+                                  <Eye size={14} aria-hidden="true" />
+                                  Inspect details
+                                </button>
+                                {backup.status === 'completed' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="menu-item"
+                                      role="menuitem"
+                                      disabled={verifyingId === backup.id}
+                                      onClick={() => handleVerify(backup)}
+                                    >
+                                      <ShieldCheck size={14} aria-hidden="true" />
+                                      Verify SHA-256
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="menu-item"
+                                      role="menuitem"
+                                      disabled={dryRunningId === backup.id}
+                                      onClick={() => handleDryRun(backup)}
+                                    >
+                                      <FlaskConical size={14} aria-hidden="true" />
+                                      Dry-run test restore
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="menu-item"
+                                      role="menuitem"
+                                      onClick={() => handleDownload(backup, false)}
+                                    >
+                                      <Download size={14} aria-hidden="true" />
+                                      {isEncrypted ? 'Download decrypted' : 'Download'}
+                                    </button>
+                                    {isEncrypted && (
+                                      <button
+                                        type="button"
+                                        className="menu-item"
+                                        role="menuitem"
+                                        onClick={() => handleDownload(backup, true)}
+                                      >
+                                        <Lock size={14} aria-hidden="true" />
+                                        Download raw (.enc)
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                <div className="menu-sep" />
+                                <button
+                                  type="button"
+                                  className="menu-item danger"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setDeleteTarget(backup);
+                                  }}
+                                >
+                                  <Trash2 size={14} aria-hidden="true" />
+                                  Delete backup
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            )}
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        );
-      })}
+        )}
 
-      {/* Pagination Controls */}
-      {totalBackups > 0 && (
-        <div className="card" style={{ marginTop: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
-            {/* Page info and size selector */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-              <span style={{ fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>
-                Showing {((currentPage - 1) * pageSize) + 1} - {Math.min(currentPage * pageSize, totalBackups)} of {totalBackups}
+        {totalBackups > 0 && (
+          <div className="pagination">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span className="tabular">
+                {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, totalBackups)} of {totalBackups}
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <label style={{ fontSize: '14px', color: 'rgba(0,0,0,0.6)' }}>Per page:</label>
-                <select
-                  value={pageSize}
-                  onChange={(e) => {
-                    setPageSize(parseInt(e.target.value));
-                    setCurrentPage(1);
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid rgba(0,0,0,0.1)',
-                    fontSize: '14px'
+              <select
+                className="select"
+                aria-label="Rows per page"
+                style={{ width: 'auto', padding: '4px 8px', fontSize: 12.5 }}
+                value={pageSize}
+                onChange={(e) => updateParams({ limit: e.target.value, page: 1 })}
+              >
+                <option value={10}>10 / page</option>
+                <option value={25}>25 / page</option>
+                <option value={50}>50 / page</option>
+                <option value={100}>100 / page</option>
+              </select>
+            </div>
+            <div className="pagination-controls">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={currentPage <= 1}
+                onClick={() => updateParams({ page: currentPage - 1 })}
+              >
+                <ChevronLeft size={14} aria-hidden="true" />
+                Prev
+              </button>
+              <span className="tabular" style={{ padding: '0 8px' }}>
+                {currentPage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={currentPage >= totalPages}
+                onClick={() => updateParams({ page: currentPage + 1 })}
+              >
+                Next
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Backup Detail Slide-Over Drawer */}
+      {detailBackup && (
+        <div
+          className="overlay-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="backup-detail-title"
+          onClick={() => setDetailBackup(null)}
+        >
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-header">
+              <div>
+                <h2 id="backup-detail-title" className="drawer-title mono">
+                  Backup #{detailBackup.id}
+                </h2>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  {profileMap.get(detailBackup.profile_id)?.name || `Profile #${detailBackup.profile_id}`}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => setDetailBackup(null)}
+                aria-label="Close drawer"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="drawer-body" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <StatusBadge status={detailBackup.status} />
+                {detailBackup.file_path?.endsWith('.enc') && (
+                  <span className="badge badge-info">
+                    <Lock size={11} aria-hidden="true" />
+                    AES-256-GCM Encrypted
+                  </span>
+                )}
+                {detailBackup.dry_run_status === 'passed' && (
+                  <span className="badge badge-success">
+                    <FlaskConical size={11} aria-hidden="true" />
+                    Dry-run passed
+                  </span>
+                )}
+              </div>
+
+              <div className="kv-grid">
+                <div className="kv-label">Size</div>
+                <div className="kv-value tabular">{detailBackup.file_size ? formatBytes(detailBackup.file_size) : '—'}</div>
+
+                <div className="kv-label">Created</div>
+                <div className="kv-value">{formatDateTime(detailBackup.created_at)}</div>
+
+                <div className="kv-label">Completed</div>
+                <div className="kv-value">{formatDateTime(detailBackup.completed_at)}</div>
+
+                <div className="kv-label">Verified</div>
+                <div className="kv-value">{formatDateTime(detailBackup.verified_at)}</div>
+
+                <div className="kv-label">Storage key</div>
+                <div className="kv-value">
+                  <span className="mono truncate" style={{ fontSize: 12 }}>
+                    {detailBackup.file_path || '—'}
+                  </span>
+                  {detailBackup.file_path && <CopyButton value={detailBackup.file_path} label="Copy storage key" />}
+                </div>
+
+                <div className="kv-label">SHA-256</div>
+                <div className="kv-value">
+                  <span className="mono truncate" style={{ fontSize: 12 }}>
+                    {detailBackup.checksum || '—'}
+                  </span>
+                  {detailBackup.checksum && <CopyButton value={detailBackup.checksum} label="Copy SHA-256 checksum" />}
+                </div>
+              </div>
+
+              {(() => {
+                const parsed = parseDryRunDetails(detailBackup.dry_run_details);
+                if (!parsed) return null;
+                if (parsed.error) {
+                  return (
+                    <div>
+                      <div className="field-label" style={{ marginBottom: 6 }}>Dry-run error</div>
+                      <pre className="code-block">{parsed.error}</pre>
+                    </div>
+                  );
+                }
+                const entries = Object.entries(parsed).filter(([, v]) => typeof v === 'number');
+                return (
+                  <div>
+                    <div className="field-label" style={{ marginBottom: 8 }}>
+                      Archive Validation Summary ({formatRelativeTime(detailBackup.dry_run_at)})
+                    </div>
+                    <div className="toc-grid">
+                      {entries.map(([key, val]) => (
+                        <div key={key} className="toc-stat">
+                          <div className="toc-stat-num">{val}</div>
+                          <div className="toc-stat-lbl">{key.replace('_', ' ')}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {detailBackup.error_message && (
+                <div>
+                  <div className="field-label" style={{ marginBottom: 6 }}>Backup error</div>
+                  <pre className="code-block">{detailBackup.error_message}</pre>
+                </div>
+              )}
+
+              <div>
+                <label className="field-label" htmlFor="detail-notes" style={{ display: 'block', marginBottom: 6 }}>
+                  Notes
+                </label>
+                <textarea
+                  id="detail-notes"
+                  className="textarea"
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  placeholder="Add context (e.g. pre-migration snapshot)…"
+                />
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleSaveNote}
+                    disabled={savingNote}
+                  >
+                    {savingNote ? 'Saving…' : 'Save notes'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {detailBackup.status === 'completed' && (
+              <div className="drawer-footer" style={{ justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={verifyingId === detailBackup.id}
+                    onClick={() => handleVerify(detailBackup)}
+                  >
+                    <ShieldCheck size={13} aria-hidden="true" />
+                    Verify
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={dryRunningId === detailBackup.id}
+                    onClick={() => handleDryRun(detailBackup)}
+                  >
+                    <FlaskConical size={13} aria-hidden="true" />
+                    Dry run
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const b = detailBackup;
+                    setDetailBackup(null);
+                    openRestoreModal(b);
                   }}
                 >
-                  <option value={10}>10</option>
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                </select>
+                  <RotateCcw size={13} aria-hidden="true" />
+                  Restore
+                </button>
               </div>
-            </div>
-
-            {/* Pagination buttons */}
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button
-                onClick={() => setCurrentPage(1)}
-                disabled={currentPage === 1}
-                className="btn btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '13px' }}
-              >
-                ⏮ First
-              </button>
-              <button
-                onClick={() => setCurrentPage(currentPage - 1)}
-                disabled={currentPage === 1}
-                className="btn btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '13px' }}
-              >
-                ◀ Previous
-              </button>
-              
-              {/* Page numbers */}
-              <div style={{ display: 'flex', gap: '4px' }}>
-                {(() => {
-                  const totalPages = Math.ceil(totalBackups / pageSize);
-                  const pages = [];
-                  const maxVisible = 5;
-                  
-                  let startPage = Math.max(1, currentPage - Math.floor(maxVisible / 2));
-                  let endPage = Math.min(totalPages, startPage + maxVisible - 1);
-                  
-                  if (endPage - startPage < maxVisible - 1) {
-                    startPage = Math.max(1, endPage - maxVisible + 1);
-                  }
-                  
-                  for (let i = startPage; i <= endPage; i++) {
-                    pages.push(
-                      <button
-                        key={i}
-                        onClick={() => setCurrentPage(i)}
-                        className={`btn ${i === currentPage ? 'btn-primary' : 'btn-secondary'}`}
-                        style={{
-                          padding: '6px 12px',
-                          fontSize: '13px',
-                          minWidth: '36px',
-                          fontWeight: i === currentPage ? '600' : '400'
-                        }}
-                      >
-                        {i}
-                      </button>
-                    );
-                  }
-                  return pages;
-                })()}
-              </div>
-              
-              <button
-                onClick={() => setCurrentPage(currentPage + 1)}
-                disabled={currentPage >= Math.ceil(totalBackups / pageSize)}
-                className="btn btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '13px' }}
-              >
-                Next ▶
-              </button>
-              <button
-                onClick={() => setCurrentPage(Math.ceil(totalBackups / pageSize))}
-                disabled={currentPage >= Math.ceil(totalBackups / pageSize)}
-                className="btn btn-secondary"
-                style={{ padding: '6px 12px', fontSize: '13px' }}
-              >
-                Last ⏭
-              </button>
-            </div>
+            )}
           </div>
         </div>
       )}
 
-      {profiles.length === 0 && (
-        <div className="card">
-          <div className="empty-state">
-            <div style={{ fontSize: '64px', marginBottom: '16px' }}>💾</div>
-            <h3>No profiles yet</h3>
-            <p>Create a backup profile first to start creating backups</p>
+      {/* Restore Modal */}
+      {restoreBackup && (
+        <div
+          className="overlay-backdrop centered"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="restore-modal-title"
+          onClick={() => !submittingRestore && setRestoreBackup(null)}
+        >
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h2 id="restore-modal-title" className="modal-title">
+                  Restore Backup #{restoreBackup.id}
+                </h2>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Source: {restoreSource?.name || `Profile #${restoreBackup.profile_id}`}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => setRestoreBackup(null)}
+                disabled={submittingRestore}
+                aria-label="Close modal"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRestoreSubmit}>
+              <div className="modal-body">
+                {restoreSource && (
+                  <div style={{ marginBottom: 14 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={prefillFromSource}
+                    >
+                      Pre-fill from source profile
+                    </button>
+                  </div>
+                )}
+
+                {targetsSourceDb && (
+                  <div className="callout callout-warning" style={{ marginBottom: 14 }}>
+                    <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                    <span>
+                      You are targeting the original source database. Restoring will overwrite existing objects.
+                    </span>
+                  </div>
+                )}
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="field-label" htmlFor="rs-host">Target host</label>
+                    <input
+                      id="rs-host"
+                      type="text"
+                      className="input mono"
+                      value={restoreData.target_host}
+                      onChange={(e) => setRestoreData({ ...restoreData, target_host: e.target.value })}
+                      placeholder="host.docker.internal"
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="rs-port">Port</label>
+                    <input
+                      id="rs-port"
+                      type="number"
+                      className="input mono tabular"
+                      value={restoreData.target_port}
+                      onChange={(e) => setRestoreData({ ...restoreData, target_port: parseInt(e.target.value, 10) || '' })}
+                      min={1}
+                      max={65535}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label className="field-label" htmlFor="rs-db">Target database</label>
+                  <input
+                    id="rs-db"
+                    type="text"
+                    className="input mono"
+                    value={restoreData.target_database}
+                    onChange={(e) => setRestoreData({ ...restoreData, target_database: e.target.value })}
+                    placeholder="app_restored"
+                    required
+                  />
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="field-label" htmlFor="rs-user">Username</label>
+                    <input
+                      id="rs-user"
+                      type="text"
+                      className="input mono"
+                      value={restoreData.target_username}
+                      onChange={(e) => setRestoreData({ ...restoreData, target_username: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="rs-pass">Password</label>
+                    <input
+                      id="rs-pass"
+                      type="password"
+                      className="input"
+                      value={restoreData.target_password}
+                      onChange={(e) => setRestoreData({ ...restoreData, target_password: e.target.value })}
+                      autoComplete="new-password"
+                      required
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setRestoreBackup(null)}
+                  disabled={submittingRestore}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={submittingRestore}>
+                  {submittingRestore && <Loader2 size={14} className="spinner" aria-hidden="true" />}
+                  Start restore
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title={`Delete backup #${deleteTarget?.id}?`}
+        description="This permanently removes the backup metadata and deletes the stored archive from object storage."
+        confirmLabel="Delete backup"
+        loading={deleting}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

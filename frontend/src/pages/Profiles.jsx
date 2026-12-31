@@ -1,158 +1,121 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from 'react-toastify';
 import {
+  Plus,
+  Play,
+  Pause,
+  Pencil,
+  Copy,
+  Trash2,
+  Lock,
+  Clock,
+  Server,
+  Calendar,
+  PlugZap,
+  X,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  Database,
+  Archive,
+} from 'lucide-react';
+import {
   getProfiles,
   createProfile,
   updateProfile,
   deleteProfile,
+  createBackup,
   testConnection,
   cloneProfile,
   pauseSchedule,
   resumeSchedule,
 } from '../api';
+import ConfirmModal from '../components/ConfirmModal';
+import { dbLabel, describeCron } from '../utils';
+
+const SCHEDULE_PRESETS = {
+  manual: { label: 'Manual only', cron: '' },
+  hourly: { label: 'Hourly', cron: '0 * * * *' },
+  every_6h: { label: 'Every 6 hours', cron: '0 */6 * * *' },
+  every_12h: { label: 'Every 12 hours', cron: '0 */12 * * *' },
+  daily_2am: { label: 'Daily at 02:00 UTC', cron: '0 2 * * *' },
+  daily_midnight: { label: 'Daily at 00:00 UTC', cron: '0 0 * * *' },
+  weekly: { label: 'Weekly (Sun 02:00 UTC)', cron: '0 2 * * 0' },
+  monthly: { label: 'Monthly (1st, 02:00 UTC)', cron: '0 2 1 * *' },
+  custom: { label: 'Custom cron expression', cron: null },
+};
+
+const EMPTY_FORM = {
+  name: '',
+  database_type: 'postgresql',
+  host: '',
+  port: 5432,
+  database_name: '',
+  username: '',
+  password: '',
+  schedule_cron: '',
+  retention_days: 30,
+  compression: true,
+  encryption: true,
+};
+
+function detectScheduleType(cron) {
+  if (!cron) return 'manual';
+  for (const [key, preset] of Object.entries(SCHEDULE_PRESETS)) {
+    if (preset.cron === cron) return key;
+  }
+  return 'custom';
+}
 
 function Profiles() {
   const [profiles, setProfiles] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingProfile, setEditingProfile] = useState(null);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [saving, setSaving] = useState(false);
   const [scheduleType, setScheduleType] = useState('manual');
   const [testingConnection, setTestingConnection] = useState(false);
-  const [connectionTestResult, setConnectionTestResult] = useState(null);
-  
-  const [formData, setFormData] = useState({
-    name: '',
-    database_type: 'postgresql',
-    host: '',
-    port: 5432,
-    database_name: '',
-    username: '',
-    password: '',
-    schedule_cron: '',
-    retention_days: 30,
-    compression: true,
-    encryption: false,
-  });
+  const [connectionResult, setConnectionResult] = useState(null);
+  const [runningBackupId, setRunningBackupId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [formData, setFormData] = useState(EMPTY_FORM);
 
-  const schedulePresets = {
-    'manual': { label: 'Manual Only', cron: '' },
-    'hourly': { label: 'Hourly', cron: '0 * * * *' },
-    'every_6h': { label: 'Every 6 Hours', cron: '0 */6 * * *' },
-    'every_12h': { label: 'Every 12 Hours', cron: '0 */12 * * *' },
-    'daily_2am': { label: 'Daily at 2 AM', cron: '0 2 * * *' },
-    'daily_midnight': { label: 'Daily at Midnight', cron: '0 0 * * *' },
-    'weekly': { label: 'Weekly (Sunday 2 AM)', cron: '0 2 * * 0' },
-    'monthly': { label: 'Monthly (1st day, 2 AM)', cron: '0 2 1 * *' },
-    'custom': { label: 'Custom Expression', cron: null }
+  const loadProfiles = async () => {
+    try {
+      const res = await getProfiles();
+      setProfiles(res.data || []);
+    } catch {
+      toast.error('Failed to load profiles');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadProfiles();
   }, []);
 
-  const detectScheduleType = (cronExpression) => {
-    if (!cronExpression) return 'manual';
-    for (const [key, preset] of Object.entries(schedulePresets)) {
-      if (preset.cron === cronExpression) return key;
-    }
-    return 'custom';
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !saving) closeDrawer();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawerOpen, saving]);
+
+  const openCreate = () => {
+    setEditingProfile(null);
+    setFormData(EMPTY_FORM);
+    setScheduleType('manual');
+    setConnectionResult(null);
+    setDrawerOpen(true);
   };
 
-  const handleScheduleTypeChange = (type) => {
-    setScheduleType(type);
-    if (type !== 'custom') {
-      setFormData({ ...formData, schedule_cron: schedulePresets[type].cron });
-    }
-  };
-
-  const loadProfiles = async () => {
-    try {
-      const response = await getProfiles();
-      setProfiles(response.data);
-    } catch (err) {
-      const errorMsg = 'Failed to load profiles';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleTestConnection = async () => {
-    setTestingConnection(true);
-    setConnectionTestResult(null);
-    
-    try {
-      const payload = editingProfile
-        ? { ...formData, profile_id: editingProfile.id }
-        : formData;
-      const response = await testConnection(payload);
-      setConnectionTestResult(response.data);
-      if (response.data.success) {
-        toast.success('✅ Connection successful!');
-      } else {
-        toast.error(`❌ ${response.data.message}`);
-      }
-    } catch (err) {
-      const errorMsg = err.response?.data?.detail || 'Connection test failed';
-      setConnectionTestResult({
-        success: false,
-        message: errorMsg
-      });
-      toast.error(`❌ ${errorMsg}`);
-    } finally {
-      setTestingConnection(false);
-    }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    try {
-      if (editingProfile) {
-        await updateProfile(editingProfile.id, formData);
-        const successMsg = 'Profile updated successfully';
-        setSuccess(successMsg);
-        toast.success(`✅ ${successMsg}`);
-      } else {
-        await createProfile(formData);
-        const successMsg = 'Profile created successfully';
-        setSuccess(successMsg);
-        toast.success(`✨ ${successMsg}`);
-      }
-      setShowForm(false);
-      setEditingProfile(null);
-      setScheduleType('manual');
-      setConnectionTestResult(null);
-      loadProfiles();
-      setFormData({
-        name: '',
-        database_type: 'postgresql',
-        host: '',
-        port: 5432,
-        database_name: '',
-        username: '',
-        password: '',
-        schedule_cron: '',
-        retention_days: 30,
-        compression: true,
-        encryption: false,
-      });
-    } catch (err) {
-      const errorMsg = err.response?.data?.detail || `Failed to ${editingProfile ? 'update' : 'create'} profile`;
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
-    }
-  };
-
-  const handleEdit = (profile) => {
+  const openEdit = (profile) => {
     setEditingProfile(profile);
-    const detectedType = detectScheduleType(profile.schedule_cron);
-    setScheduleType(detectedType);
+    setScheduleType(detectScheduleType(profile.schedule_cron));
     setFormData({
       name: profile.name,
       database_type: profile.database_type,
@@ -160,439 +123,598 @@ function Profiles() {
       port: profile.port,
       database_name: profile.database_name,
       username: profile.username,
-      password: '', // Don't populate password for security
+      password: '',
       schedule_cron: profile.schedule_cron || '',
       retention_days: profile.retention_days,
       compression: profile.compression ?? true,
       encryption: profile.encryption ?? false,
     });
-    setShowForm(true);
+    setConnectionResult(null);
+    setDrawerOpen(true);
   };
 
-  const handleCancelEdit = () => {
-    setShowForm(false);
+  const closeDrawer = () => {
+    setDrawerOpen(false);
     setEditingProfile(null);
-    setScheduleType('manual');
-    setConnectionTestResult(null);
+    setConnectionResult(null);
+  };
+
+  const handleDbTypeChange = (database_type) => {
+    const defaultPort = database_type === 'postgresql' ? 5432 : 3306;
+    const shouldSwapPort =
+      formData.port === 5432 || formData.port === 3306 || !formData.port;
     setFormData({
-      name: '',
-      database_type: 'postgresql',
-      host: '',
-      port: 5432,
-      database_name: '',
-      username: '',
-      password: '',
-      schedule_cron: '',
-      retention_days: 30,
-      compression: true,
-      encryption: false,
+      ...formData,
+      database_type,
+      port: shouldSwapPort ? defaultPort : formData.port,
     });
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this profile?')) return;
-
-    try {
-      await deleteProfile(id);
-      const successMsg = 'Profile deleted successfully';
-      setSuccess(successMsg);
-      toast.success(`🗑️ ${successMsg}`);
-      loadProfiles();
-    } catch (err) {
-      const errorMsg = 'Failed to delete profile';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+  const handleScheduleTypeChange = (type) => {
+    setScheduleType(type);
+    if (type !== 'custom') {
+      setFormData({ ...formData, schedule_cron: SCHEDULE_PRESETS[type].cron });
     }
   };
 
-  const handleClone = async (id) => {
+  const handleTestConnection = async () => {
+    setTestingConnection(true);
+    setConnectionResult(null);
     try {
-      await cloneProfile(id);
-      const successMsg = 'Profile cloned successfully';
-      setSuccess(successMsg);
-      toast.success(`📋 ${successMsg}`);
-      loadProfiles();
+      const payload = editingProfile ? { ...formData, profile_id: editingProfile.id } : formData;
+      const res = await testConnection(payload);
+      setConnectionResult(res.data);
+      if (res.data.success) toast.success('Connection verified');
+      else toast.error(res.data.message);
     } catch (err) {
-      const errorMsg = 'Failed to clone profile';
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+      const msg = err.response?.data?.detail || 'Connection test failed';
+      setConnectionResult({ success: false, message: msg });
+      toast.error(msg);
+    } finally {
+      setTestingConnection(false);
     }
   };
 
-  const handlePauseResume = async (id, isPaused) => {
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
     try {
-      if (isPaused) {
-        await resumeSchedule(id);
-        const successMsg = 'Schedule resumed successfully';
-        setSuccess(successMsg);
-        toast.success(`▶️ ${successMsg}`);
+      if (editingProfile) {
+        await updateProfile(editingProfile.id, formData);
+        toast.success('Profile updated');
       } else {
-        await pauseSchedule(id);
-        const successMsg = 'Schedule paused successfully';
-        setSuccess(successMsg);
-        toast.info(`⏸️ ${successMsg}`);
+        await createProfile(formData);
+        toast.success('Profile created');
+      }
+      closeDrawer();
+      loadProfiles();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || `Failed to ${editingProfile ? 'update' : 'create'} profile`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRunBackup = async (profile) => {
+    setRunningBackupId(profile.id);
+    try {
+      await createBackup(profile.id);
+      toast.success(`Backup started for ${profile.name}`);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to start backup');
+    } finally {
+      setRunningBackupId(null);
+    }
+  };
+
+  const handleClone = async (profile) => {
+    try {
+      await cloneProfile(profile.id);
+      toast.success(`Cloned ${profile.name} (starts paused)`);
+      loadProfiles();
+    } catch {
+      toast.error('Failed to clone profile');
+    }
+  };
+
+  const handleTogglePause = async (profile) => {
+    try {
+      if (profile.is_paused) {
+        await resumeSchedule(profile.id);
+        toast.success(`Resumed schedule for ${profile.name}`);
+      } else {
+        await pauseSchedule(profile.id);
+        toast.info(`Paused schedule for ${profile.name}`);
       }
       loadProfiles();
-    } catch (err) {
-      const errorMsg = `Failed to ${isPaused ? 'resume' : 'pause'} schedule`;
-      setError(errorMsg);
-      toast.error(`❌ ${errorMsg}`);
+    } catch {
+      toast.error('Failed to update schedule state');
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteProfile(deleteTarget.id);
+      toast.success(`Deleted ${deleteTarget.name}`);
+      setDeleteTarget(null);
+      loadProfiles();
+    } catch {
+      toast.error('Failed to delete profile');
+    } finally {
+      setDeleting(false);
     }
   };
 
   if (loading) {
-    return <div className="container"><div className="loading">Loading...</div></div>;
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--text-muted)', padding: '32px 0' }}>
+        <Loader2 size={16} className="spinner" aria-hidden="true" />
+        <span>Loading profiles…</span>
+      </div>
+    );
   }
 
   return (
-    <div className="container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-        <h1>💼 Backup Profiles</h1>
-        <button className="btn btn-primary" onClick={() => showForm ? handleCancelEdit() : setShowForm(true)}>
-          {showForm ? '✖ Cancel' : '➕ New Profile'}
-        </button>
-      </div>
-
-      {/* Stats Cards */}
-      <div style={{ 
-        display: 'grid', 
-        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', 
-        gap: '20px', 
-        marginBottom: '24px' 
-      }}>
-        <div className="stat-card">
-          <div className="stat-label">Total Profiles</div>
-          <div className="stat-value">{profiles.length}</div>
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Backup Profiles</h1>
+          <p className="page-subtitle">Manage database connections, encryption, schedules, and retention.</p>
         </div>
-        <div className="stat-card">
-          <div className="stat-label">Active Schedules</div>
-          <div className="stat-value">
-            {profiles.filter(p => p.schedule_cron && !p.is_paused).length}
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">Paused Schedules</div>
-          <div className="stat-value">
-            {profiles.filter(p => p.is_paused).length}
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">Manual Only</div>
-          <div className="stat-value">
-            {profiles.filter(p => !p.schedule_cron).length}
-          </div>
+        <div className="page-header-actions">
+          <button type="button" className="btn btn-primary" onClick={openCreate}>
+            <Plus size={15} aria-hidden="true" />
+            New Profile
+          </button>
         </div>
       </div>
 
-      {error && <div className="error">{error}</div>}
-      {success && <div className="success">{success}</div>}
+      {/* Compact Stats Bar */}
+      <div className="kpi-grid" style={{ marginBottom: 18 }}>
+        <div className="kpi-card">
+          <div className="kpi-top"><span>Total Profiles</span></div>
+          <div className="kpi-value">{profiles.length}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-top"><span>Active Schedules</span></div>
+          <div className="kpi-value">{profiles.filter((p) => p.schedule_cron && !p.is_paused).length}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-top"><span>Paused</span></div>
+          <div className="kpi-value">{profiles.filter((p) => p.is_paused).length}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-top"><span>Encrypted (AES-256)</span></div>
+          <div className="kpi-value">{profiles.filter((p) => p.encryption).length}</div>
+        </div>
+      </div>
 
-      {showForm && (
-        <div className="card">
-          <h2>{editingProfile ? '✏️ Edit Backup Profile' : '➕ Create Backup Profile'}</h2>
-          <form onSubmit={handleSubmit}>
-            <div className="form-group">
-              <label>Profile Name</label>
-              <input
-                type="text"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                required
-              />
+      {profiles.length === 0 ? (
+        <div className="panel">
+          <div className="empty-state">
+            <div className="empty-icon">
+              <Database size={20} aria-hidden="true" />
             </div>
-
-            <div className="form-group">
-              <label>Database Type</label>
-              <select
-                value={formData.database_type}
-                onChange={(e) => setFormData({ ...formData, database_type: e.target.value })}
-              >
-                <option value="postgresql">PostgreSQL</option>
-                <option value="mysql">MySQL</option>
-                <option value="mariadb">MariaDB</option>
-              </select>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <div className="form-group">
-                <label>Host</label>
-                <input
-                  type="text"
-                  value={formData.host}
-                  onChange={(e) => setFormData({ ...formData, host: e.target.value })}
-                  placeholder="host.docker.internal or database hostname/IP"
-                  required
-                />
-                <small style={{ color: '#666', fontSize: '12px' }}>
-                  Use <code>host.docker.internal</code> for databases running on your host machine
-                </small>
-              </div>
-
-              <div className="form-group">
-                <label>Port</label>
-                <input
-                  type="number"
-                  value={formData.port}
-                  onChange={(e) => setFormData({ ...formData, port: parseInt(e.target.value) })}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label>Database Name</label>
-              <input
-                type="text"
-                value={formData.database_name}
-                onChange={(e) => setFormData({ ...formData, database_name: e.target.value })}
-                required
-              />
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-              <div className="form-group">
-                <label>Username</label>
-                <input
-                  type="text"
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Password</label>
-                <input
-                  type="password"
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  required={!editingProfile}
-                  placeholder={editingProfile ? "Leave blank to keep current password" : ""}
-                />
-              </div>
-            </div>
-
-            {/* Test Connection Section */}
-            <div style={{ 
-              backgroundColor: 'rgba(102, 126, 234, 0.05)', 
-              padding: '20px', 
-              borderRadius: '12px', 
-              marginBottom: '24px',
-              border: '1px solid rgba(102, 126, 234, 0.1)'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+            <div className="empty-title">No backup profiles yet</div>
+            <p className="empty-desc">
+              Connect a PostgreSQL, MySQL, or MariaDB database to schedule automated, encrypted backups.
+            </p>
+            <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
+              <Plus size={14} aria-hidden="true" />
+              Create your first profile
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="profile-grid">
+          {profiles.map((profile) => (
+            <div key={profile.id} className="profile-card">
+              <div className="profile-card-head">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                    <span className={`db-chip ${profile.database_type}`}>{dbLabel(profile.database_type)}</span>
+                    {profile.encryption && (
+                      <span className="badge badge-info">
+                        <Lock size={11} aria-hidden="true" />
+                        AES-256
+                      </span>
+                    )}
+                    {profile.is_paused && <span className="badge badge-warning">Paused</span>}
+                  </div>
+                  <div className="profile-card-title truncate">{profile.name}</div>
+                </div>
                 <button
                   type="button"
-                  className="btn btn-secondary"
-                  onClick={handleTestConnection}
-                  disabled={testingConnection || !formData.host || !formData.username || (!formData.password && !editingProfile)}
-                  style={{ flex: 0, whiteSpace: 'nowrap' }}
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleRunBackup(profile)}
+                  disabled={runningBackupId === profile.id}
                 >
-                  {testingConnection ? '⏳ Testing...' : '🔌 Test Connection'}
+                  {runningBackupId === profile.id ? (
+                    <Loader2 size={13} className="spinner" aria-hidden="true" />
+                  ) : (
+                    <Archive size={13} aria-hidden="true" />
+                  )}
+                  Backup
                 </button>
-                
-                {connectionTestResult && (
-                  <div style={{
-                    padding: '10px 16px',
-                    borderRadius: '8px',
-                    backgroundColor: connectionTestResult.success ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-                    border: `1px solid ${connectionTestResult.success ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`,
-                    color: connectionTestResult.success ? '#059669' : '#dc2626',
-                    flex: 1,
-                    fontSize: '14px',
-                    fontWeight: '500'
-                  }}>
-                    {connectionTestResult.success ? '✓' : '✗'} {connectionTestResult.message}
-                  </div>
-                )}
               </div>
-              <small style={{ color: 'rgba(0,0,0,0.5)', marginTop: '10px', display: 'block' }}>
-                💡 Test the connection before saving to ensure credentials are correct
-              </small>
-            </div>
 
-            <div className="form-group">
-              <label>Backup Schedule</label>
-              <select
-                value={scheduleType}
-                onChange={(e) => handleScheduleTypeChange(e.target.value)}
-              >
-                {Object.entries(schedulePresets).map(([key, preset]) => (
-                  <option key={key} value={key}>{preset.label}</option>
-                ))}
-              </select>
-              
-              {scheduleType === 'custom' && (
-                <div style={{ marginTop: '8px' }}>
-                  <input
-                    type="text"
-                    value={formData.schedule_cron}
-                    onChange={(e) => setFormData({ ...formData, schedule_cron: e.target.value })}
-                    placeholder="Enter cron expression (e.g., 0 2 * * *)"
-                    style={{ width: '100%' }}
-                  />
-                  <small style={{ color: '#6b7280', fontSize: '12px', marginTop: '4px', display: 'block' }}>
-                    Format: <code>minute hour day month weekday</code> - 
-                    Example: <code>0 2 * * *</code> = daily at 2 AM
-                  </small>
+              <div className="profile-card-meta">
+                <div className="profile-meta-row">
+                  <Server size={13} style={{ flexShrink: 0, color: 'var(--text-muted)' }} aria-hidden="true" />
+                  <span className="mono truncate">
+                    {profile.host}:{profile.port}/{profile.database_name}
+                  </span>
                 </div>
-              )}
-              
-              {scheduleType !== 'manual' && scheduleType !== 'custom' && (
-                <small style={{ color: '#6b7280', fontSize: '12px', marginTop: '4px', display: 'block' }}>
-                  Cron: <code>{schedulePresets[scheduleType].cron}</code>
-                </small>
-              )}
+                <div className="profile-meta-row">
+                  <Clock size={13} style={{ flexShrink: 0, color: 'var(--text-muted)' }} aria-hidden="true" />
+                  <span>{describeCron(profile.schedule_cron)}</span>
+                </div>
+                <div className="profile-meta-row">
+                  <Calendar size={13} style={{ flexShrink: 0, color: 'var(--text-muted)' }} aria-hidden="true" />
+                  <span>
+                    Retention:{' '}
+                    {profile.retention_days === 0 ? 'Keep forever' : `${profile.retention_days} days`}
+                    {profile.compression ? ' · gzip' : ''}
+                  </span>
+                </div>
+              </div>
+
+              <div className="profile-card-foot">
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {profile.schedule_cron && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleTogglePause(profile)}
+                    >
+                      {profile.is_paused ? (
+                        <>
+                          <Play size={12} aria-hidden="true" /> Resume
+                        </>
+                      ) : (
+                        <>
+                          <Pause size={12} aria-hidden="true" /> Pause
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    onClick={() => openEdit(profile)}
+                    aria-label={`Edit ${profile.name}`}
+                    title="Edit profile"
+                  >
+                    <Pencil size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    onClick={() => handleClone(profile)}
+                    aria-label={`Clone ${profile.name}`}
+                    title="Clone profile"
+                  >
+                    <Copy size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    style={{ color: 'var(--danger-text)' }}
+                    onClick={() => setDeleteTarget(profile)}
+                    aria-label={`Delete ${profile.name}`}
+                    title="Delete profile"
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
             </div>
-
-            <div className="form-group">
-              <label>Retention Policy</label>
-              <select
-                value={formData.retention_days}
-                onChange={(e) => setFormData({ ...formData, retention_days: parseInt(e.target.value) })}
-                required
-              >
-                <option value="0">Keep Forever</option>
-                <option value="7">7 Days (1 Week)</option>
-                <option value="30">30 Days (1 Month)</option>
-                <option value="90">90 Days (3 Months)</option>
-                <option value="180">180 Days (6 Months)</option>
-                <option value="365">365 Days (1 Year)</option>
-              </select>
-            </div>
-
-            <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap', marginBottom: '24px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
-                <input
-                  type="checkbox"
-                  checked={formData.compression}
-                  onChange={(e) => setFormData({ ...formData, compression: e.target.checked })}
-                  style={{ width: 'auto' }}
-                />
-                📦 Compress backups (gzip)
-              </label>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600 }}>
-                <input
-                  type="checkbox"
-                  checked={formData.encryption}
-                  onChange={(e) => setFormData({ ...formData, encryption: e.target.checked })}
-                  style={{ width: 'auto' }}
-                />
-                🔒 Encrypt backups at rest (AES-256-GCM)
-              </label>
-            </div>
-
-            <button type="submit" className="btn btn-primary">
-              {editingProfile ? '💾 Update Profile' : '✨ Create Profile'}
-            </button>
-          </form>
+          ))}
         </div>
       )}
 
-      <div className="card">
-        {profiles.length === 0 ? (
-          <div className="empty-state">
-            <div style={{ fontSize: '48px', marginBottom: '16px' }}>💼</div>
-            <h3>No profiles yet</h3>
-            <p>Create your first backup profile to get started</p>
-          </div>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Type</th>
-                <th>Host</th>
-                <th>Database</th>
-                <th>Schedule</th>
-                <th>Retention</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {profiles.map(profile => (
-                <tr key={profile.id}>
-                  <td>
-                    <strong>{profile.name}</strong>
-                    {profile.encryption && (
-                      <span
-                        className="badge badge-info"
-                        style={{ marginLeft: '8px', padding: '2px 8px', fontSize: '11px' }}
-                        title="AES-256-GCM encryption at rest enabled"
-                      >
-                        🔒 Encrypted
-                      </span>
+      {/* Create / Edit Slide-Over Drawer */}
+      {drawerOpen && (
+        <div
+          className="overlay-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="profile-drawer-title"
+          onClick={() => !saving && closeDrawer()}
+        >
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-header">
+              <h2 id="profile-drawer-title" className="drawer-title">
+                {editingProfile ? `Edit ${editingProfile.name}` : 'New Backup Profile'}
+              </h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={closeDrawer}
+                disabled={saving}
+                aria-label="Close drawer"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <form id="profile-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+              <div className="drawer-body">
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-name">Profile name</label>
+                    <input
+                      id="pf-name"
+                      type="text"
+                      className="input"
+                      value={formData.name}
+                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                      placeholder="Production Postgres"
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-type">Engine</label>
+                    <select
+                      id="pf-type"
+                      className="select"
+                      value={formData.database_type}
+                      onChange={(e) => handleDbTypeChange(e.target.value)}
+                    >
+                      <option value="postgresql">PostgreSQL</option>
+                      <option value="mysql">MySQL</option>
+                      <option value="mariadb">MariaDB</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-host">Host</label>
+                    <input
+                      id="pf-host"
+                      type="text"
+                      className="input mono"
+                      value={formData.host}
+                      onChange={(e) => setFormData({ ...formData, host: e.target.value })}
+                      placeholder="host.docker.internal"
+                      spellCheck={false}
+                      required
+                    />
+                    <span className="field-hint">
+                      Use <span className="mono">host.docker.internal</span> for host DBs.
+                    </span>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-port">Port</label>
+                    <input
+                      id="pf-port"
+                      type="number"
+                      className="input mono tabular"
+                      value={formData.port}
+                      onChange={(e) => setFormData({ ...formData, port: parseInt(e.target.value, 10) || '' })}
+                      min={1}
+                      max={65535}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label className="field-label" htmlFor="pf-db">Database name</label>
+                  <input
+                    id="pf-db"
+                    type="text"
+                    className="input mono"
+                    value={formData.database_name}
+                    onChange={(e) => setFormData({ ...formData, database_name: e.target.value })}
+                    placeholder="app_production"
+                    spellCheck={false}
+                    required
+                  />
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-user">Username</label>
+                    <input
+                      id="pf-user"
+                      type="text"
+                      className="input mono"
+                      value={formData.username}
+                      onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                      autoComplete="off"
+                      spellCheck={false}
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-pass">Password</label>
+                    <input
+                      id="pf-pass"
+                      type="password"
+                      className="input"
+                      value={formData.password}
+                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                      autoComplete="new-password"
+                      required={!editingProfile}
+                      placeholder={editingProfile ? 'Keep existing…' : 'Database password…'}
+                    />
+                  </div>
+                </div>
+
+                {/* Test Connection */}
+                <div style={{ marginBottom: 18 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleTestConnection}
+                    disabled={
+                      testingConnection ||
+                      !formData.host ||
+                      !formData.username ||
+                      (!formData.password && !editingProfile)
+                    }
+                  >
+                    {testingConnection ? (
+                      <Loader2 size={13} className="spinner" aria-hidden="true" />
+                    ) : (
+                      <PlugZap size={13} aria-hidden="true" />
                     )}
-                  </td>
-                  <td>{profile.database_type}</td>
-                  <td>{profile.host}:{profile.port}</td>
-                  <td>{profile.database_name}</td>
-                  <td>
-                    {(() => {
-                      if (!profile.schedule_cron) {
-                        return <span style={{ color: '#6b7280' }}>Manual only</span>;
-                      }
-                      const type = detectScheduleType(profile.schedule_cron);
-                      const preset = schedulePresets[type];
-                      return (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <div>
-                            <span style={{ color: profile.is_paused ? '#dc3545' : '#10b981', fontWeight: '500' }}>
-                              {profile.is_paused ? '⏸️ Paused' : preset.label}
-                            </span>
-                            <br />
-                            <span style={{ color: '#6b7280', fontFamily: 'monospace', fontSize: '11px' }}>
-                              {profile.schedule_cron}
-                            </span>
-                          </div>
-                          <button
-                            className={`btn ${profile.is_paused ? 'btn-success' : 'btn-warning'}`}
-                            onClick={() => handlePauseResume(profile.id, profile.is_paused)}
-                            style={{ padding: '4px 8px', fontSize: '12px' }}
-                            title={profile.is_paused ? 'Resume schedule' : 'Pause schedule'}
-                          >
-                            {profile.is_paused ? '▶️' : '⏸️'}
-                          </button>
-                        </div>
-                      );
-                    })()}
-                  </td>
-                  <td>
-                    {profile.retention_days === 0 ? 'Keep Forever' : `${profile.retention_days} days`}
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                      <button
-                        className="btn btn-primary"
-                        onClick={() => handleEdit(profile)}
-                        style={{ padding: '6px 12px', fontSize: '13px' }}
-                      >
-                        ✏️ Edit
-                      </button>
-                      <button
-                        className="btn btn-secondary"
-                        onClick={() => handleClone(profile.id)}
-                        style={{ padding: '6px 12px', fontSize: '13px' }}
-                        title="Clone this profile"
-                      >
-                        📋 Clone
-                      </button>
-                      <button
-                        className="btn btn-danger"
-                        onClick={() => handleDelete(profile.id)}
-                        style={{ padding: '6px 12px', fontSize: '13px' }}
-                      >
-                        🗑️ Delete
-                      </button>
+                    {testingConnection ? 'Testing…' : 'Test connection'}
+                  </button>
+
+                  {connectionResult && (
+                    <div
+                      className={`callout ${connectionResult.success ? 'callout-success' : 'callout-error'}`}
+                      style={{ marginTop: 10 }}
+                    >
+                      {connectionResult.success ? (
+                        <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                      ) : (
+                        <XCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                      )}
+                      <span>{connectionResult.message}</span>
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+                  )}
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-sched">Schedule</label>
+                    <select
+                      id="pf-sched"
+                      className="select"
+                      value={scheduleType}
+                      onChange={(e) => handleScheduleTypeChange(e.target.value)}
+                    >
+                      {Object.entries(SCHEDULE_PRESETS).map(([key, preset]) => (
+                        <option key={key} value={key}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-ret">Retention</label>
+                    <select
+                      id="pf-ret"
+                      className="select"
+                      value={formData.retention_days}
+                      onChange={(e) => setFormData({ ...formData, retention_days: parseInt(e.target.value, 10) })}
+                    >
+                      <option value={0}>Keep forever</option>
+                      <option value={7}>7 days</option>
+                      <option value={30}>30 days</option>
+                      <option value={90}>90 days</option>
+                      <option value={180}>180 days</option>
+                      <option value={365}>365 days</option>
+                    </select>
+                  </div>
+                </div>
+
+                {scheduleType === 'custom' && (
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-cron">Cron expression (UTC)</label>
+                    <input
+                      id="pf-cron"
+                      type="text"
+                      className="input mono"
+                      value={formData.schedule_cron}
+                      onChange={(e) => setFormData({ ...formData, schedule_cron: e.target.value })}
+                      placeholder="0 2 * * *"
+                    />
+                    <span className="field-hint">minute hour day month weekday</span>
+                  </div>
+                )}
+
+                {scheduleType !== 'manual' && scheduleType !== 'custom' && (
+                  <div className="field-hint" style={{ marginTop: -6, marginBottom: 14 }}>
+                    Cron: <span className="mono">{SCHEDULE_PRESETS[scheduleType].cron}</span>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div
+                    className="toggle-row"
+                    onClick={() => setFormData({ ...formData, compression: !formData.compression })}
+                  >
+                    <div>
+                      <div className="toggle-title">Gzip compression</div>
+                      <div className="toggle-desc">Shrinks stored dump archives via streaming gzip.</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={formData.compression}
+                      aria-label="Toggle gzip compression"
+                      className="switch"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFormData({ ...formData, compression: !formData.compression });
+                      }}
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div
+                    className="toggle-row"
+                    onClick={() => setFormData({ ...formData, encryption: !formData.encryption })}
+                  >
+                    <div>
+                      <div className="toggle-title">AES-256-GCM encryption at rest</div>
+                      <div className="toggle-desc">Encrypts dumps before uploading to MinIO or S3.</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={formData.encryption}
+                      aria-label="Toggle AES-256-GCM encryption"
+                      className="switch"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFormData({ ...formData, encryption: !formData.encryption });
+                      }}
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="drawer-footer">
+                <button type="button" className="btn btn-secondary" onClick={closeDrawer} disabled={saving}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  {saving && <Loader2 size={14} className="spinner" aria-hidden="true" />}
+                  {editingProfile ? 'Save changes' : 'Create profile'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete backup profile?"
+        description={
+          deleteTarget
+            ? `This permanently deletes "${deleteTarget.name}" along with all of its backup records, restore history, and stored archive files.`
+            : ''
+        }
+        confirmLabel="Delete profile"
+        loading={deleting}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

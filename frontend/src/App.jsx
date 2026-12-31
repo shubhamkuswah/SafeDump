@@ -11,12 +11,22 @@ import Restores from './pages/Restores';
 import Navigation from './components/Navigation';
 
 const AuthContext = createContext(null);
+const ThemeContext = createContext(null);
 
 export const useAuth = () => useContext(AuthContext);
+export const useTheme = () => useContext(ThemeContext);
+
+function ProtectedLayout({ children }) {
+  return <Navigation>{children}</Navigation>;
+}
 
 function App() {
   const [token, setToken] = useState(localStorage.getItem('token'));
   const [user, setUser] = useState(null);
+  const [theme, setTheme] = useState(() => {
+    const saved = localStorage.getItem('safedump-theme');
+    return saved === 'light' || saved === 'dark' ? saved : 'dark';
+  });
 
   useEffect(() => {
     if (token) {
@@ -26,6 +36,15 @@ function App() {
     }
   }, [token]);
 
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('safedump-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#09090b' : '#f8fafc');
+  }, [theme]);
+
+  const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+
   const login = (newToken) => {
     setToken(newToken);
   };
@@ -33,36 +52,80 @@ function App() {
   const logout = () => {
     setToken(null);
     setUser(null);
-    toast.info('👋 Logged out successfully');
+    toast.info('Signed out');
   };
 
   return (
-    <AuthContext.Provider value={{ token, user, login, logout }}>
-      <Router>
-        {token && <Navigation />}
-        <Routes>
-          <Route path="/login" element={!token ? <Login /> : <Navigate to="/dashboard" />} />
-          <Route path="/register" element={!token ? <Register /> : <Navigate to="/dashboard" />} />
-          <Route path="/dashboard" element={token ? <Dashboard /> : <Navigate to="/login" />} />
-          <Route path="/profiles" element={token ? <Profiles /> : <Navigate to="/login" />} />
-          <Route path="/backups" element={token ? <Backups /> : <Navigate to="/login" />} />
-          <Route path="/restores" element={token ? <Restores /> : <Navigate to="/login" />} />
-          <Route path="/" element={<Navigate to={token ? "/dashboard" : "/login"} />} />
-        </Routes>
-      </Router>
-      <ToastContainer
-        position="top-right"
-        autoClose={3000}
-        hideProgressBar={false}
-        newestOnTop
-        closeOnClick
-        rtl={false}
-        pauseOnFocusLoss
-        draggable
-        pauseOnHover
-        theme="colored"
-      />
-    </AuthContext.Provider>
+    <ThemeContext.Provider value={{ theme, toggleTheme }}>
+      <AuthContext.Provider value={{ token, user, login, logout }}>
+        <Router>
+          <Routes>
+            <Route path="/login" element={!token ? <Login /> : <Navigate to="/dashboard" />} />
+            <Route path="/register" element={!token ? <Register /> : <Navigate to="/dashboard" />} />
+            <Route
+              path="/dashboard"
+              element={
+                token ? (
+                  <ProtectedLayout>
+                    <Dashboard />
+                  </ProtectedLayout>
+                ) : (
+                  <Navigate to="/login" />
+                )
+              }
+            />
+            <Route
+              path="/profiles"
+              element={
+                token ? (
+                  <ProtectedLayout>
+                    <Profiles />
+                  </ProtectedLayout>
+                ) : (
+                  <Navigate to="/login" />
+                )
+              }
+            />
+            <Route
+              path="/backups"
+              element={
+                token ? (
+                  <ProtectedLayout>
+                    <Backups />
+                  </ProtectedLayout>
+                ) : (
+                  <Navigate to="/login" />
+                )
+              }
+            />
+            <Route
+              path="/restores"
+              element={
+                token ? (
+                  <ProtectedLayout>
+                    <Restores />
+                  </ProtectedLayout>
+                ) : (
+                  <Navigate to="/login" />
+                )
+              }
+            />
+            <Route path="/" element={<Navigate to={token ? '/dashboard' : '/login'} />} />
+          </Routes>
+        </Router>
+        <ToastContainer
+          position="bottom-right"
+          autoClose={3200}
+          hideProgressBar
+          newestOnTop
+          closeOnClick
+          pauseOnFocusLoss
+          draggable
+          pauseOnHover
+          theme={theme}
+        />
+      </AuthContext.Provider>
+    </ThemeContext.Provider>
   );
 }
 

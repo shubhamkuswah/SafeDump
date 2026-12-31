@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import { Database, HardDrive, Package, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
 import { getSystemHealth } from '../api';
+import { StatusBadge } from './StatusBadge';
 
 function SystemHealth() {
   const [health, setHealth] = useState(null);
+  const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -11,9 +14,8 @@ function SystemHealth() {
       const response = await getSystemHealth();
       setHealth(response.data);
       setError('');
-    } catch (err) {
-      setError('Failed to fetch system health');
-      console.error('Health check error:', err);
+    } catch {
+      setError('Health check unavailable');
     } finally {
       setLoading(false);
     }
@@ -21,43 +23,16 @@ function SystemHealth() {
 
   useEffect(() => {
     fetchHealth();
-    // Refresh every 10 seconds
-    const interval = setInterval(fetchHealth, 10000);
+    const interval = setInterval(fetchHealth, 15000);
     return () => clearInterval(interval);
   }, []);
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'healthy':
-        return '#10b981'; // green
-      case 'warning':
-        return '#fbbf24'; // yellow
-      case 'unhealthy':
-        return '#ef4444'; // red
-      default:
-        return '#6b7280'; // gray
-    }
-  };
-
-  const getStatusIcon = (status) => {
-    switch (status) {
-      case 'healthy':
-        return '✅';
-      case 'warning':
-        return '⚠️';
-      case 'unhealthy':
-        return '❌';
-      default:
-        return '❓';
-    }
-  };
-
   if (loading) {
     return (
-      <div className="card">
-        <h2>🏥 System Health</h2>
-        <div style={{ textAlign: 'center', padding: '2rem' }}>
-          <div className="loading">Checking system health...</div>
+      <div className="health-strip">
+        <div className="health-items">
+          <span className="status-dot neutral" />
+          <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>Checking system health…</span>
         </div>
       </div>
     );
@@ -65,247 +40,123 @@ function SystemHealth() {
 
   if (error || !health) {
     return (
-      <div className="card">
-        <h2>🏥 System Health</h2>
-        <div className="error" style={{ marginTop: '1rem' }}>{error || 'No health data available'}</div>
+      <div className="callout callout-error" style={{ marginBottom: 18 }}>
+        <span>{error || 'No health data available'}</span>
       </div>
     );
   }
 
   return (
-    <div className="card">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-        <h2 style={{ margin: 0 }}>🏥 System Health</h2>
-        <div style={{
-          padding: '0.5rem 1rem',
-          borderRadius: '8px',
-          background: health.overall === 'healthy' 
-            ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)'
-            : health.overall === 'warning'
-            ? 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)'
-            : 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
-          color: 'white',
-          fontWeight: 'bold',
-          textTransform: 'capitalize'
-        }}>
-          {getStatusIcon(health.overall)} {health.overall}
+    <div className="panel" style={{ marginBottom: 18 }}>
+      <div
+        className="health-strip"
+        style={{ border: 'none', borderRadius: 0, marginBottom: 0 }}
+      >
+        <div className="health-items">
+          <StatusBadge status={health.overall} />
+          <span className="health-item">
+            <span className={`status-dot ${health.database.status}`} />
+            <Database size={13} aria-hidden="true" />
+            <span>Database</span>
+            <strong className="tabular">{health.database.details?.size_mb ?? '—'} MB</strong>
+          </span>
+          <span className="health-item">
+            <span className={`status-dot ${health.minio.status}`} />
+            <Package size={13} aria-hidden="true" />
+            <span>Storage</span>
+            <strong className="tabular">{health.minio.details?.object_count ?? 0} obj</strong>
+          </span>
+          <span className="health-item">
+            <span className={`status-dot ${health.disk.status}`} />
+            <HardDrive size={13} aria-hidden="true" />
+            <span>Disk</span>
+            <strong className="tabular">{health.disk.details?.used_percent ?? 0}% used</strong>
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={fetchHealth}
+            aria-label="Refresh system health"
+            title="Refresh health"
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+          >
+            {expanded ? 'Hide details' : 'Details'}
+            {expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+          </button>
         </div>
       </div>
 
-      <div style={{ display: 'grid', gap: '1rem' }}>
-        {/* Database Health */}
-        <div style={{
-          padding: '1rem',
-          border: `2px solid ${getStatusColor(health.database.status)}`,
-          borderRadius: '8px',
-          background: 'rgba(255, 255, 255, 0.5)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '0.5rem' }}>
-            <div>
-              <div style={{ 
-                fontSize: '1.1rem', 
-                fontWeight: 'bold',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem'
-              }}>
-                🗄️ Database
-                <span style={{ 
-                  fontSize: '0.9rem',
-                  color: getStatusColor(health.database.status),
-                  fontWeight: 'bold'
-                }}>
-                  {getStatusIcon(health.database.status)}
-                </span>
-              </div>
-              <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                {health.database.message}
-              </div>
+      {expanded && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: 12,
+            padding: '14px 18px',
+            borderTop: '1px solid var(--border-subtle)',
+            background: 'var(--bg-app)',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>Metadata Database</div>
+            <div style={{ fontSize: 13, fontWeight: 500 }}>{health.database.message}</div>
+            <div className="tabular" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+              Size: {health.database.details?.size_mb ?? 0} MB · Active conns:{' '}
+              {health.database.details?.active_connections ?? 0}
             </div>
           </div>
-          {health.database.details && Object.keys(health.database.details).length > 0 && (
-            <div style={{ 
-              display: 'grid', 
-              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: '0.75rem',
-              marginTop: '0.75rem'
-            }}>
-              {health.database.details.size_mb !== undefined && (
-                <div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Database Size</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.database.details.size_mb} MB</div>
-                </div>
-              )}
-              {health.database.details.active_connections !== undefined && (
-                <div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Active Connections</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.database.details.active_connections}</div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
 
-        {/* MinIO Health */}
-        <div style={{
-          padding: '1rem',
-          border: `2px solid ${getStatusColor(health.minio.status)}`,
-          borderRadius: '8px',
-          background: 'rgba(255, 255, 255, 0.5)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '0.5rem' }}>
-            <div>
-              <div style={{ 
-                fontSize: '1.1rem', 
-                fontWeight: 'bold',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem'
-              }}>
-                📦 Storage
-                <span style={{ 
-                  fontSize: '0.9rem',
-                  color: getStatusColor(health.minio.status),
-                  fontWeight: 'bold'
-                }}>
-                  {getStatusIcon(health.minio.status)}
-                </span>
-              </div>
-              <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                {health.minio.message}
-              </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>Object Storage</div>
+            <div style={{ fontSize: 13, fontWeight: 500 }}>{health.minio.message}</div>
+            <div className="tabular" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+              Bucket: <span className="mono">{health.minio.details?.bucket || '—'}</span> ·{' '}
+              {health.minio.details?.total_size_mb ?? 0} MB
             </div>
           </div>
-          {health.minio.details && Object.keys(health.minio.details).length > 0 && (
-            <div style={{ 
-              display: 'grid', 
-              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: '0.75rem',
-              marginTop: '0.75rem'
-            }}>
-              {health.minio.details.bucket && (
-                <div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Bucket</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.minio.details.bucket}</div>
-                </div>
-              )}
-              {health.minio.details.object_count !== undefined && (
-                <div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Objects</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.minio.details.object_count}</div>
-                </div>
-              )}
-              {health.minio.details.total_size_mb !== undefined && (
-                <div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Total Size</div>
-                  <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.minio.details.total_size_mb} MB</div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
 
-        {/* Disk Health */}
-        <div style={{
-          padding: '1rem',
-          border: `2px solid ${getStatusColor(health.disk.status)}`,
-          borderRadius: '8px',
-          background: 'rgba(255, 255, 255, 0.5)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '0.5rem' }}>
-            <div>
-              <div style={{ 
-                fontSize: '1.1rem', 
-                fontWeight: 'bold',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem'
-              }}>
-                💿 Disk Space
-                <span style={{ 
-                  fontSize: '0.9rem',
-                  color: getStatusColor(health.disk.status),
-                  fontWeight: 'bold'
-                }}>
-                  {getStatusIcon(health.disk.status)}
-                </span>
-              </div>
-              <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                {health.disk.message}
-              </div>
+          <div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 4 }}>Staging Disk (/tmp)</div>
+            <div style={{ fontSize: 13, fontWeight: 500 }}>{health.disk.message}</div>
+            <div className="tabular" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+              {health.disk.details?.used_gb ?? 0} / {health.disk.details?.total_gb ?? 0} GB (
+              {health.disk.details?.free_gb ?? 0} GB free)
+            </div>
+            <div
+              style={{
+                height: 5,
+                marginTop: 8,
+                background: 'var(--border)',
+                borderRadius: 999,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${health.disk.details?.used_percent ?? 0}%`,
+                  height: '100%',
+                  background:
+                    health.disk.status === 'unhealthy'
+                      ? 'var(--danger)'
+                      : health.disk.status === 'warning'
+                      ? 'var(--warning)'
+                      : 'var(--accent)',
+                }}
+              />
             </div>
           </div>
-          {health.disk.details && Object.keys(health.disk.details).length > 0 && (
-            <>
-              <div style={{ 
-                display: 'grid', 
-                gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))',
-                gap: '0.75rem',
-                marginTop: '0.75rem'
-              }}>
-                {health.disk.details.total_gb !== undefined && (
-                  <div>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Total</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.disk.details.total_gb} GB</div>
-                  </div>
-                )}
-                {health.disk.details.used_gb !== undefined && (
-                  <div>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Used</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.disk.details.used_gb} GB</div>
-                  </div>
-                )}
-                {health.disk.details.free_gb !== undefined && (
-                  <div>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Free</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.disk.details.free_gb} GB</div>
-                  </div>
-                )}
-                {health.disk.details.used_percent !== undefined && (
-                  <div>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Usage</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 'bold' }}>{health.disk.details.used_percent}%</div>
-                  </div>
-                )}
-              </div>
-              {/* Progress bar */}
-              {health.disk.details.used_percent !== undefined && (
-                <div style={{ marginTop: '0.75rem' }}>
-                  <div style={{
-                    height: '8px',
-                    background: '#e5e7eb',
-                    borderRadius: '4px',
-                    overflow: 'hidden'
-                  }}>
-                    <div style={{
-                      width: `${health.disk.details.used_percent}%`,
-                      height: '100%',
-                      background: health.disk.details.used_percent >= 90 
-                        ? '#ef4444'
-                        : health.disk.details.used_percent >= 75
-                        ? '#fbbf24'
-                        : '#10b981',
-                      transition: 'width 0.3s ease'
-                    }} />
-                  </div>
-                </div>
-              )}
-            </>
-          )}
         </div>
-      </div>
-
-      <div style={{ 
-        marginTop: '1rem', 
-        padding: '0.75rem',
-        background: 'rgba(102, 126, 234, 0.1)',
-        borderRadius: '6px',
-        fontSize: '0.85rem',
-        color: 'var(--text-secondary)',
-        textAlign: 'center'
-      }}>
-        🔄 Auto-refreshing every 10 seconds
-      </div>
+      )}
     </div>
   );
 }
