@@ -17,6 +17,7 @@ from app.schemas import (
     BackupProfileUpdate,
     TestConnectionRequest,
 )
+from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -58,6 +59,7 @@ async def create_profile(
         retention_days=profile_data.retention_days,
         compression=profile_data.compression,
         encryption=profile_data.encryption,
+        auto_verify=profile_data.auto_verify,
     )
     db.add(db_profile)
     db.commit()
@@ -188,12 +190,13 @@ async def test_connection(
 
     try:
         if profile_data.database_type == DatabaseType.POSTGRESQL:
+            psql_bin = select_pg_binary("psql")
             env = os.environ.copy()
             env["PGPASSWORD"] = password
             env["PGCONNECT_TIMEOUT"] = "5"
             result = subprocess.run(
                 [
-                    "psql",
+                    psql_bin,
                     "-h", profile_data.host,
                     "-p", str(profile_data.port),
                     "-U", profile_data.username,
@@ -206,7 +209,26 @@ async def test_connection(
                 timeout=10,
             )
             if result.returncode == 0:
-                return {"success": True, "message": "Connection successful"}
+                server_major, server_ver = detect_pg_server_major_version(
+                    profile_data.host,
+                    profile_data.port,
+                    profile_data.database_name,
+                    profile_data.username,
+                    password,
+                )
+                chosen_dump = select_pg_binary("pg_dump", server_major)
+                ver_label = f"PostgreSQL {server_ver}" if server_ver else "PostgreSQL"
+                if os.path.isabs(chosen_dump):
+                    client_ver = os.path.basename(os.path.dirname(os.path.dirname(chosen_dump)))
+                    client_label = f"pg_dump {client_ver}"
+                else:
+                    client_label = f"{chosen_dump} (PATH)"
+                return {
+                    "success": True,
+                    "message": f"Connection successful ({ver_label} · using {client_label})",
+                    "server_version": server_ver,
+                    "selected_client": chosen_dump,
+                }
             return {"success": False, "message": f"Connection failed: {result.stderr.strip()}"}
 
         if profile_data.database_type in (DatabaseType.MYSQL, DatabaseType.MARIADB):
@@ -267,6 +289,7 @@ async def clone_profile(
         retention_days=original.retention_days,
         compression=original.compression,
         encryption=original.encryption,
+        auto_verify=original.auto_verify,
         is_paused=bool(original.schedule_cron),
     )
     db.add(cloned)

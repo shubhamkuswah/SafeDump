@@ -73,6 +73,7 @@ class BackupProfile(Base):
     retention_days = Column(Integer, default=30)
     compression = Column(Boolean, default=True)
     encryption = Column(Boolean, default=False)
+    auto_verify = Column(Boolean, default=True)
     is_paused = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=_utcnow)
     updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)

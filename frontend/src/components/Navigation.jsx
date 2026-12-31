@@ -73,7 +73,7 @@ function Navigation({ children }) {
             <ShieldCheck size={17} strokeWidth={2.4} />
           </span>
           <span className="brand-name">SafeDump</span>
-          <span className="brand-version">v0.3</span>
+          <span className="brand-version">v0.4</span>
           <button
             type="button"
             className="btn btn-ghost btn-icon"

@@ -28,7 +28,8 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 ## Features
 
 ### Implemented
-- **Multi-database backups & restores:** PostgreSQL (`pg_dump`/`pg_restore`), MySQL, and MariaDB (`mysqldump`/`mysql`)
+- **Multi-database backups & restores:** PostgreSQL **14–17 auto-version-matched** (`pg_dump`/`pg_restore`/`psql`), MySQL, and MariaDB (`mysqldump`/`mysql`)
+- **Automatic post-backup dry-run verification:** Per-profile **Auto-verify** (enabled by default) automatically validates SHA-256 checksum, decryption, decompression, and archive structure (`pg_restore --list` or SQL sanity check) right after every manual or scheduled backup, alerting on failure
 - **S3-compatible storage:** Local MinIO via `cgr.dev/chainguard/minio` (default Docker profile) or AWS S3 / S3-compatible providers
 - **Streaming dump-level encryption:** Optional per-profile **AES-256-GCM** chunked authenticated encryption (`SFDENC01`, HKDF-SHA256 per-file keys, constant ~64 KiB RAM overhead, on-the-fly decrypted downloads with `?raw=true` option)
 - **Dry-run / test-restore verification:** One-click structural archive validation (`pg_restore --list` TOC parsing for PostgreSQL, streaming SQL structure & completion checks for MySQL/MariaDB), plus optional live scratch-DB test restore with table count check and safety guardrails

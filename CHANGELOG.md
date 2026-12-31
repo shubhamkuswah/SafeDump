@@ -4,6 +4,16 @@ All notable changes to SafeDump will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] - 2026-12-31
+
+### Added
+- **Multi-version PostgreSQL client support (PG 14–17):** Installed `postgresql-client-{14,15,16,17}` in `backend/Dockerfile` and added `pg_client.py` to auto-detect the remote server version and select the matching (or nearest newer) `pg_dump`, `pg_restore`, and `psql` binary. Reported detected version & client in `test-connection` and exposed `pg_clients` in `/api/health` and the System Health panel.
+- **Automatic post-backup dry-run verification:** Added per-profile `auto_verify` (default `true`, Alembic revision `0003_auto_verify`) plus UI toggle and badge. Manual and scheduled backups automatically verify SHA-256 checksum, decryption, decompression, and archive structure upon completion, firing failure alerts if validation fails.
+- **GHCR container publishing workflow:** Added `.github/workflows/release.yml` to build and publish `ghcr.io/shubhamkuswah/safedump-api` and `ghcr.io/shubhamkuswah/safedump-frontend` on version tags.
+
+### Changed
+- Grouped Dependabot minor/patch updates and ignored coupled major bumps (`react`/`react-dom`, `vite`/`@vitejs/plugin-react`) to prevent broken single-package PRs.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

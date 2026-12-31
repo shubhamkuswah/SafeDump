@@ -113,6 +113,9 @@ function SystemHealth() {
             <div className="tabular" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
               Size: {health.database.details?.size_mb ?? 0} MB · Active conns:{' '}
               {health.database.details?.active_connections ?? 0}
+              {health.database.details?.pg_clients?.length > 0 && (
+                <> · PG clients: {health.database.details.pg_clients.join(', ')}</>
+              )}
             </div>
           </div>
 

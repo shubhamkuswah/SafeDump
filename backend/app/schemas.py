@@ -78,6 +78,7 @@ class BackupProfileCreate(BaseModel):
     retention_days: int = Field(default=30, ge=0)
     compression: bool = True
     encryption: bool = False
+    auto_verify: bool = True
 
 
 class BackupProfileUpdate(BaseModel):
@@ -92,6 +93,7 @@ class BackupProfileUpdate(BaseModel):
     retention_days: Optional[int] = Field(default=None, ge=0)
     compression: Optional[bool] = None
     encryption: Optional[bool] = None
+    auto_verify: Optional[bool] = None
 
 
 class TestConnectionRequest(BaseModel):
@@ -119,6 +121,7 @@ class BackupProfileResponse(BaseModel):
     retention_days: int
     compression: bool
     encryption: bool
+    auto_verify: bool = True
     is_paused: bool
     created_at: datetime
     updated_at: datetime

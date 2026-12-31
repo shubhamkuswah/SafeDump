@@ -12,6 +12,7 @@ from app.config import Settings
 from app.services.alert_service import _format_webhook_payload
 from app.services.backup_service import compute_file_sha256
 from app.services.encryption_service import decrypt_file, decrypt_stream, encrypt_file
+from app.services.pg_client import parse_server_major_version, select_pg_binary
 from app.services.restore_service import (
     has_fatal_pg_restore_error,
     parse_mysql_dump_summary,
@@ -191,3 +192,19 @@ def test_compute_file_sha256():
         assert compute_file_sha256(tmp_path) == expected
     finally:
         os.remove(tmp_path)
+
+
+def test_pg_client_version_selection(monkeypatch):
+    assert parse_server_major_version("170004") == 17
+    assert parse_server_major_version("140015") == 14
+    assert parse_server_major_version("invalid") is None
+
+    monkeypatch.setattr("app.services.pg_client.get_installed_pg_versions", lambda: [14, 15, 16, 17])
+    monkeypatch.setattr("app.services.pg_client.os.path.isfile", lambda p: True)
+
+    assert select_pg_binary("pg_dump", 14) == "/usr/lib/postgresql/14/bin/pg_dump"
+    assert select_pg_binary("pg_restore", 17) == "/usr/lib/postgresql/17/bin/pg_restore"
+    # Older server than installed -> pick nearest newer client
+    assert select_pg_binary("pg_dump", 13) == "/usr/lib/postgresql/14/bin/pg_dump"
+    # Unknown server version -> pick highest installed
+    assert select_pg_binary("pg_restore", None) == "/usr/lib/postgresql/17/bin/pg_restore"

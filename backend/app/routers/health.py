@@ -10,6 +10,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import User
 from app.services.backup_service import storage_service
+from app.services.pg_client import get_installed_pg_versions
 
 router = APIRouter(prefix="/api/health", tags=["Health"])
 
@@ -57,6 +58,7 @@ def check_database_health(db: Session) -> dict:
             "details": {
                 "size_mb": round(db_size_mb, 2),
                 "active_connections": active_connections,
+                "pg_clients": get_installed_pg_versions(),
             },
         }
     except Exception as e:

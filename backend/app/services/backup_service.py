@@ -16,6 +16,7 @@ from app.config import settings
 from app.models import Backup, BackupProfile, DatabaseType
 from app.services.alert_service import alert_service
 from app.services.encryption_service import encrypt_file
+from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
 
 logger = logging.getLogger(__name__)
 
@@ -207,14 +208,29 @@ class BackupService:
         )
 
     def _backup_postgresql(self, profile: BackupProfile, output_file: str) -> None:
-        """Backup PostgreSQL database using pg_dump."""
+        """Backup PostgreSQL database using a version-matched pg_dump binary."""
         password = decrypt_password(profile.encrypted_password)
+
+        server_major, server_ver = detect_pg_server_major_version(
+            profile.host,
+            profile.port,
+            profile.database_name,
+            profile.username,
+            password,
+        )
+        pg_dump_bin = select_pg_binary("pg_dump", server_major)
+        logger.info(
+            "Running PostgreSQL backup for profile %d (server=%s, client=%s)",
+            profile.id,
+            server_ver or server_major or "unknown",
+            pg_dump_bin,
+        )
 
         env = os.environ.copy()
         env["PGPASSWORD"] = password
 
         cmd = [
-            "pg_dump",
+            pg_dump_bin,
             "-h", profile.host,
             "-p", str(profile.port),
             "-U", profile.username,
@@ -225,7 +241,7 @@ class BackupService:
 
         result = subprocess.run(cmd, env=env, capture_output=True, text=True)
         if result.returncode != 0:
-            raise RuntimeError(f"pg_dump failed: {result.stderr.strip()}")
+            raise RuntimeError(f"pg_dump failed ({pg_dump_bin}): {result.stderr.strip()}")
 
     def _backup_mysql(self, profile: BackupProfile, output_file: str) -> None:
         """Backup MySQL/MariaDB database using mysqldump."""
@@ -265,6 +281,11 @@ class BackupService:
             backup.checksum = checksum
             backup.completed_at = datetime.now(timezone.utc)
             db.commit()
+
+            if getattr(profile, "auto_verify", True):
+                from app.services.restore_service import restore_service
+
+                restore_service.run_auto_verify(db, backup, profile)
         except Exception as e:
             backup.status = BackupStatus.FAILED
             backup.error_message = str(e)

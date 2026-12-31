@@ -22,6 +22,10 @@ def run_migrations():
         ADD COLUMN IF NOT EXISTS is_paused BOOLEAN DEFAULT FALSE;
         """,
         """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS auto_verify BOOLEAN DEFAULT TRUE;
+        """,
+        """
         ALTER TABLE backups
         ADD COLUMN IF NOT EXISTS notes TEXT;
         """,

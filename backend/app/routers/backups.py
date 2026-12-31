@@ -59,6 +59,9 @@ def perform_backup_task(backup_id: int) -> None:
             backup.checksum = checksum
             backup.completed_at = datetime.now(timezone.utc)
             db.commit()
+
+            if getattr(profile, "auto_verify", True):
+                restore_service.run_auto_verify(db, backup, profile)
         except Exception as e:
             logger.exception("Backup %d failed", backup_id)
             backup.status = BackupStatus.FAILED

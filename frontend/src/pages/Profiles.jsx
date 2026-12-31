@@ -57,6 +57,7 @@ const EMPTY_FORM = {
   retention_days: 30,
   compression: true,
   encryption: true,
+  auto_verify: true,
 };
 
 function detectScheduleType(cron) {
@@ -128,6 +129,7 @@ function Profiles() {
       retention_days: profile.retention_days,
       compression: profile.compression ?? true,
       encryption: profile.encryption ?? false,
+      auto_verify: profile.auto_verify ?? true,
     });
     setConnectionResult(null);
     setDrawerOpen(true);
@@ -320,6 +322,9 @@ function Profiles() {
                         <Lock size={11} aria-hidden="true" />
                         AES-256
                       </span>
+                    )}
+                    {profile.auto_verify !== false && (
+                      <span className="badge badge-success">Auto-verify</span>
                     )}
                     {profile.is_paused && <span className="badge badge-warning">Paused</span>}
                   </div>
@@ -680,6 +685,29 @@ function Profiles() {
                       onClick={(e) => {
                         e.stopPropagation();
                         setFormData({ ...formData, encryption: !formData.encryption });
+                      }}
+                    >
+                      <span className="switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div
+                    className="toggle-row"
+                    onClick={() => setFormData({ ...formData, auto_verify: !formData.auto_verify })}
+                  >
+                    <div>
+                      <div className="toggle-title">Auto dry-run verify after backup</div>
+                      <div className="toggle-desc">Automatically verifies checksum, decryption, and archive structure after every backup.</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={formData.auto_verify}
+                      aria-label="Toggle automatic dry-run verification"
+                      className="switch"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFormData({ ...formData, auto_verify: !formData.auto_verify });
                       }}
                     >
                       <span className="switch-thumb" />

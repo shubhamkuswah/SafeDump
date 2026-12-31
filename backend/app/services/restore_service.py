@@ -1,16 +1,20 @@
 import gzip
+import json
 import logging
 import os
 import re
 import shutil
 import subprocess
 import uuid
+from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
 
 from app.config import settings
 from app.models import Backup, BackupProfile, DatabaseType
+from app.services.alert_service import alert_service
 from app.services.backup_service import compute_file_sha256, storage_service
 from app.services.encryption_service import decrypt_file
+from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
 
 logger = logging.getLogger(__name__)
 
@@ -230,8 +234,9 @@ class RestoreService:
             active_file, temp_files, checksum_verified = self._prepare_plain_dump(backup, unique_tag)
 
             if profile.database_type == DatabaseType.POSTGRESQL:
+                pg_restore_bin = select_pg_binary("pg_restore")
                 toc = subprocess.run(
-                    ["pg_restore", "--list", active_file],
+                    [pg_restore_bin, "--list", active_file],
                     capture_output=True,
                     text=True,
                     timeout=60,
@@ -316,12 +321,61 @@ class RestoreService:
         finally:
             self._cleanup_files(temp_files)
 
+    def run_auto_verify(self, db, backup: Backup, profile: BackupProfile) -> None:
+        """
+        Automatically run archive dry-run verification after a backup completes.
+        Records pass/fail on the backup and alerts on failure without removing the backup.
+        """
+        now = datetime.now(timezone.utc)
+        try:
+            result = self.dry_run_restore(backup, profile)
+            backup.dry_run_status = "passed" if result["passed"] else "failed"
+            backup.dry_run_at = now
+            backup.dry_run_details = json.dumps(result["summary"])
+            if result["passed"] and result["checksum_verified"]:
+                backup.verified_at = now
+            db.commit()
+
+            if not result["passed"]:
+                alert_service.send_alert(
+                    title="Auto Dry-Run Verification Failed",
+                    message=f"Automatic post-backup check failed for backup #{backup.id} ('{profile.name}').",
+                    details={
+                        "Profile": profile.name,
+                        "Backup ID": str(backup.id),
+                        "Reason": result["message"][:500],
+                    },
+                )
+        except Exception as exc:
+            logger.exception("Auto dry-run verification failed for backup %d", backup.id)
+            backup.dry_run_status = "failed"
+            backup.dry_run_at = now
+            backup.dry_run_details = json.dumps({"error": str(exc)[:500]})
+            db.commit()
+            alert_service.send_alert(
+                title="Auto Dry-Run Verification Failed",
+                message=f"Automatic post-backup check errored for backup #{backup.id} ('{profile.name}').",
+                details={
+                    "Profile": profile.name,
+                    "Backup ID": str(backup.id),
+                    "Error": str(exc)[:500],
+                },
+            )
+
     def _count_postgres_tables(self, target: dict) -> int:
+        server_major, _ = detect_pg_server_major_version(
+            target["target_host"],
+            target["target_port"],
+            target["target_database"],
+            target["target_username"],
+            target["target_password"],
+        )
+        psql_bin = select_pg_binary("psql", server_major)
         env = os.environ.copy()
         env["PGPASSWORD"] = target["target_password"]
         result = subprocess.run(
             [
-                "psql",
+                psql_bin,
                 "-h", target["target_host"],
                 "-p", str(target["target_port"]),
                 "-U", target["target_username"],
@@ -370,12 +424,25 @@ class RestoreService:
         username: str,
         password: str,
     ) -> None:
-        """Restore PostgreSQL database using pg_restore."""
+        """Restore PostgreSQL database using a version-matched pg_restore binary."""
+        server_major, server_ver = detect_pg_server_major_version(
+            host, port, database, username, password
+        )
+        pg_restore_bin = select_pg_binary("pg_restore", server_major)
+        logger.info(
+            "Running PostgreSQL restore to %s:%s/%s (server=%s, client=%s)",
+            host,
+            port,
+            database,
+            server_ver or server_major or "unknown",
+            pg_restore_bin,
+        )
+
         env = os.environ.copy()
         env["PGPASSWORD"] = password
 
         cmd = [
-            "pg_restore",
+            pg_restore_bin,
             "-h", host,
             "-p", str(port),
             "-U", username,
@@ -388,7 +455,7 @@ class RestoreService:
         result = subprocess.run(cmd, env=env, capture_output=True, text=True)
 
         if result.returncode != 0 and has_fatal_pg_restore_error(result.stderr):
-            raise RuntimeError(f"pg_restore failed: {result.stderr.strip()}")
+            raise RuntimeError(f"pg_restore failed ({pg_restore_bin}): {result.stderr.strip()}")
         elif result.returncode != 0:
             logger.warning("pg_restore finished with ignorable compatibility warnings: %s", result.stderr.strip())
 
