@@ -58,6 +58,13 @@ const EMPTY_FORM = {
   compression: true,
   encryption: true,
   auto_verify: true,
+  verify_schedule_cron: '',
+  verify_target_host: '',
+  verify_target_port: '',
+  verify_target_database: '',
+  verify_target_username: '',
+  verify_target_password: '',
+  clear_verify_target: false,
 };
 
 function detectScheduleType(cron) {
@@ -130,6 +137,13 @@ function Profiles() {
       compression: profile.compression ?? true,
       encryption: profile.encryption ?? false,
       auto_verify: profile.auto_verify ?? true,
+      verify_schedule_cron: profile.verify_schedule_cron || '',
+      verify_target_host: profile.verify_target_host || '',
+      verify_target_port: profile.verify_target_port ?? '',
+      verify_target_database: profile.verify_target_database || '',
+      verify_target_username: profile.verify_target_username || '',
+      verify_target_password: '',
+      clear_verify_target: false,
     });
     setConnectionResult(null);
     setDrawerOpen(true);
@@ -143,13 +157,30 @@ function Profiles() {
 
   const handleDbTypeChange = (database_type) => {
     const defaultPort =
-      database_type === 'postgresql' ? 5432 : database_type === 'mongodb' ? 27017 : 3306;
+      database_type === 'postgresql'
+        ? 5432
+        : database_type === 'mongodb'
+        ? 27017
+        : database_type === 'redis'
+        ? 6379
+        : database_type === 'sqlite'
+        ? 0
+        : 3306;
     const shouldSwapPort =
-      formData.port === 5432 || formData.port === 3306 || formData.port === 27017 || !formData.port;
+      [0, 5432, 3306, 27017, 6379].includes(Number(formData.port)) || !formData.port;
     setFormData({
       ...formData,
       database_type,
+      host: database_type === 'sqlite' ? 'local' : formData.host === 'local' ? '' : formData.host,
       port: shouldSwapPort ? defaultPort : formData.port,
+      username:
+        database_type === 'sqlite'
+          ? 'sqlite'
+          : formData.username === 'sqlite'
+          ? ''
+          : formData.username,
+      database_name:
+        database_type === 'redis' && !formData.database_name ? '0' : formData.database_name,
     });
   };
 
@@ -182,11 +213,20 @@ function Profiles() {
     e.preventDefault();
     setSaving(true);
     try {
+      const payload = {
+        ...formData,
+        host: formData.database_type === 'sqlite' ? 'local' : formData.host,
+        port: formData.database_type === 'sqlite' ? 0 : Number(formData.port || 0),
+        verify_target_port:
+          formData.verify_target_port === '' || formData.verify_target_port === null
+            ? null
+            : Number(formData.verify_target_port),
+      };
       if (editingProfile) {
-        await updateProfile(editingProfile.id, formData);
+        await updateProfile(editingProfile.id, payload);
         toast.success('Profile updated');
       } else {
-        await createProfile(formData);
+        await createProfile(payload);
         toast.success('Profile created');
       }
       closeDrawer();
@@ -302,7 +342,7 @@ function Profiles() {
             </div>
             <div className="empty-title">No backup profiles yet</div>
             <p className="empty-desc">
-              Connect a PostgreSQL, MySQL, MariaDB, or MongoDB database to schedule automated, encrypted backups.
+              Connect a PostgreSQL, MySQL, MariaDB, MongoDB, Redis, or SQLite database to schedule automated, encrypted backups.
             </p>
             <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
               <Plus size={14} aria-hidden="true" />
@@ -316,7 +356,7 @@ function Profiles() {
             <div key={profile.id} className="profile-card">
               <div className="profile-card-head">
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
                     <span className={`db-chip ${profile.database_type}`}>{dbLabel(profile.database_type)}</span>
                     {profile.encryption && (
                       <span className="badge badge-info">
@@ -327,6 +367,9 @@ function Profiles() {
                     {profile.auto_verify !== false && (
                       <span className="badge badge-success">Auto-verify</span>
                     )}
+                    {profile.verify_schedule_cron && (
+                      <span className="badge badge-info">Scheduled test</span>
+                    )}
                     {profile.is_paused && <span className="badge badge-warning">Paused</span>}
                   </div>
                   <div className="profile-card-title truncate">{profile.name}</div>
@@ -334,6 +377,7 @@ function Profiles() {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  style={{ flexShrink: 0 }}
                   onClick={() => handleRunBackup(profile)}
                   disabled={runningBackupId === profile.id}
                 >
@@ -350,7 +394,9 @@ function Profiles() {
                 <div className="profile-meta-row">
                   <Server size={13} style={{ flexShrink: 0, color: 'var(--text-muted)' }} aria-hidden="true" />
                   <span className="mono truncate">
-                    {profile.host}:{profile.port}/{profile.database_name}
+                    {profile.database_type === 'sqlite'
+                      ? profile.database_name
+                      : `${profile.host}:${profile.port}/${profile.database_name}`}
                   </span>
                 </div>
                 <div className="profile-meta-row">
@@ -476,84 +522,109 @@ function Profiles() {
                       <option value="mysql">MySQL</option>
                       <option value="mariadb">MariaDB</option>
                       <option value="mongodb">MongoDB</option>
+                      <option value="redis">Redis</option>
+                      <option value="sqlite">SQLite</option>
                     </select>
                   </div>
                 </div>
 
-                <div className="form-grid-2">
-                  <div className="field">
-                    <label className="field-label" htmlFor="pf-host">Host</label>
-                    <input
-                      id="pf-host"
-                      type="text"
-                      className="input mono"
-                      value={formData.host}
-                      onChange={(e) => setFormData({ ...formData, host: e.target.value })}
-                      placeholder="host.docker.internal"
-                      spellCheck={false}
-                      required
-                    />
-                    <span className="field-hint">
-                      Use <span className="mono">host.docker.internal</span> for host DBs.
-                    </span>
+                {formData.database_type !== 'sqlite' && (
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label className="field-label" htmlFor="pf-host">Host</label>
+                      <input
+                        id="pf-host"
+                        type="text"
+                        className="input mono"
+                        value={formData.host}
+                        onChange={(e) => setFormData({ ...formData, host: e.target.value })}
+                        placeholder="host.docker.internal"
+                        spellCheck={false}
+                        required
+                      />
+                      <span className="field-hint">
+                        Use <span className="mono">host.docker.internal</span> for host DBs.
+                      </span>
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="pf-port">Port</label>
+                      <input
+                        id="pf-port"
+                        type="number"
+                        className="input mono tabular"
+                        value={formData.port}
+                        onChange={(e) => setFormData({ ...formData, port: parseInt(e.target.value, 10) || '' })}
+                        min={1}
+                        max={65535}
+                        required
+                      />
+                    </div>
                   </div>
-                  <div className="field">
-                    <label className="field-label" htmlFor="pf-port">Port</label>
-                    <input
-                      id="pf-port"
-                      type="number"
-                      className="input mono tabular"
-                      value={formData.port}
-                      onChange={(e) => setFormData({ ...formData, port: parseInt(e.target.value, 10) || '' })}
-                      min={1}
-                      max={65535}
-                      required
-                    />
-                  </div>
-                </div>
+                )}
 
                 <div className="field">
-                  <label className="field-label" htmlFor="pf-db">Database name</label>
+                  <label className="field-label" htmlFor="pf-db">
+                    {formData.database_type === 'sqlite'
+                      ? 'SQLite file path (inside container)'
+                      : formData.database_type === 'redis'
+                      ? 'Redis DB index'
+                      : 'Database name'}
+                  </label>
                   <input
                     id="pf-db"
                     type="text"
                     className="input mono"
                     value={formData.database_name}
                     onChange={(e) => setFormData({ ...formData, database_name: e.target.value })}
-                    placeholder="app_production"
+                    placeholder={
+                      formData.database_type === 'sqlite'
+                        ? '/data/app.db'
+                        : formData.database_type === 'redis'
+                        ? '0'
+                        : 'app_production'
+                    }
                     spellCheck={false}
                     required
                   />
+                  {formData.database_type === 'redis' && (
+                    <span className="field-hint">Exports a portable DUMP/PTTL snapshot (works even when --rdb replication is disabled).</span>
+                  )}
                 </div>
 
-                <div className="form-grid-2">
-                  <div className="field">
-                    <label className="field-label" htmlFor="pf-user">Username</label>
-                    <input
-                      id="pf-user"
-                      type="text"
-                      className="input mono"
-                      value={formData.username}
-                      onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                      autoComplete="off"
-                      spellCheck={false}
-                      required
-                    />
+                {formData.database_type !== 'sqlite' && (
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label className="field-label" htmlFor="pf-user">
+                        Username {formData.database_type === 'redis' && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>}
+                      </label>
+                      <input
+                        id="pf-user"
+                        type="text"
+                        className="input mono"
+                        value={formData.username}
+                        onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                        autoComplete="off"
+                        spellCheck={false}
+                        required={formData.database_type !== 'redis'}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="pf-pass">
+                        Password {formData.database_type === 'redis' && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>}
+                      </label>
+                      <input
+                        id="pf-pass"
+                        type="password"
+                        className="input"
+                        value={formData.password}
+                        onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                        autoComplete="new-password"
+                        required={!editingProfile && formData.database_type !== 'redis'}
+                        placeholder={editingProfile ? 'Keep existing…' : 'Database password…'}
+                      />
+                    </div>
                   </div>
-                  <div className="field">
-                    <label className="field-label" htmlFor="pf-pass">Password</label>
-                    <input
-                      id="pf-pass"
-                      type="password"
-                      className="input"
-                      value={formData.password}
-                      onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                      autoComplete="new-password"
-                      required={!editingProfile}
-                      placeholder={editingProfile ? 'Keep existing…' : 'Database password…'}
-                    />
-                  </div>
-                </div>
+                )}
 
                 {/* Test Connection */}
                 <div style={{ marginBottom: 18 }}>
@@ -563,9 +634,11 @@ function Profiles() {
                     onClick={handleTestConnection}
                     disabled={
                       testingConnection ||
-                      !formData.host ||
-                      !formData.username ||
-                      (!formData.password && !editingProfile)
+                      !formData.database_name ||
+                      (formData.database_type !== 'sqlite' && !formData.host) ||
+                      (formData.database_type !== 'sqlite' &&
+                        formData.database_type !== 'redis' &&
+                        (!formData.username || (!formData.password && !editingProfile)))
                     }
                   >
                     {testingConnection ? (
@@ -715,6 +788,118 @@ function Profiles() {
                       <span className="switch-thumb" />
                     </button>
                   </div>
+                </div>
+
+                {/* Scheduled Dry-Run Verification */}
+                <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4 }}>
+                    Scheduled Dry-Run Verification <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(optional)</span>
+                  </div>
+                  <p className="field-hint" style={{ marginBottom: 12 }}>
+                    Periodically re-verify the latest completed backup (e.g. <span className="mono">0 6 * * 0</span> for Sundays at 06:00 UTC). Optionally configure a scratch DB target for live test restores.
+                  </p>
+                  <div className="field">
+                    <label className="field-label" htmlFor="pf-vcron">Verify cron (UTC)</label>
+                    <input
+                      id="pf-vcron"
+                      type="text"
+                      className="input mono"
+                      value={formData.verify_schedule_cron}
+                      onChange={(e) => setFormData({ ...formData, verify_schedule_cron: e.target.value })}
+                      placeholder="0 6 * * 0"
+                    />
+                  </div>
+                  {formData.verify_schedule_cron && (
+                    <>
+                      <div className="form-grid-2">
+                        {formData.database_type !== 'sqlite' && (
+                          <div className="field">
+                            <label className="field-label" htmlFor="pf-vhost">Scratch host</label>
+                            <input
+                              id="pf-vhost"
+                              type="text"
+                              className="input mono"
+                              value={formData.verify_target_host}
+                              onChange={(e) => setFormData({ ...formData, verify_target_host: e.target.value, clear_verify_target: false })}
+                              placeholder="scratch-db"
+                            />
+                          </div>
+                        )}
+                        <div className="field">
+                          <label className="field-label" htmlFor="pf-vdb">
+                            {formData.database_type === 'sqlite' ? 'Scratch file path' : 'Scratch database'}
+                          </label>
+                          <input
+                            id="pf-vdb"
+                            type="text"
+                            className="input mono"
+                            value={formData.verify_target_database}
+                            onChange={(e) => setFormData({ ...formData, verify_target_database: e.target.value, clear_verify_target: false })}
+                            placeholder={formData.database_type === 'sqlite' ? '/tmp/verify.db' : 'verify_scratch'}
+                          />
+                        </div>
+                      </div>
+                      {formData.database_type !== 'sqlite' && (
+                        <div className="form-grid-2">
+                          <div className="field">
+                            <label className="field-label" htmlFor="pf-vport">Scratch port</label>
+                            <input
+                              id="pf-vport"
+                              type="number"
+                              className="input mono"
+                              value={formData.verify_target_port}
+                              onChange={(e) => setFormData({ ...formData, verify_target_port: e.target.value })}
+                              placeholder={String(formData.port || 5432)}
+                            />
+                          </div>
+                          <div className="field">
+                            <label className="field-label" htmlFor="pf-vuser">Scratch user</label>
+                            <input
+                              id="pf-vuser"
+                              type="text"
+                              className="input mono"
+                              value={formData.verify_target_username}
+                              onChange={(e) => setFormData({ ...formData, verify_target_username: e.target.value })}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {formData.database_type !== 'sqlite' && (
+                        <div className="field">
+                          <label className="field-label" htmlFor="pf-vpass">Scratch password</label>
+                          <input
+                            id="pf-vpass"
+                            type="password"
+                            className="input"
+                            value={formData.verify_target_password}
+                            onChange={(e) => setFormData({ ...formData, verify_target_password: e.target.value, clear_verify_target: false })}
+                            autoComplete="new-password"
+                            placeholder={editingProfile?.verify_target_password_configured ? 'Keep existing…' : 'Optional password…'}
+                          />
+                        </div>
+                      )}
+                      {(editingProfile?.verify_target_database || formData.verify_target_database) && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--danger-text)', paddingLeft: 0 }}
+                          onClick={() =>
+                            setFormData({
+                              ...formData,
+                              verify_target_host: '',
+                              verify_target_port: '',
+                              verify_target_database: '',
+                              verify_target_username: '',
+                              verify_target_password: '',
+                              clear_verify_target: true,
+                            })
+                          }
+                        >
+                          Clear scratch target (archive check only)
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
 

@@ -8,6 +8,7 @@ import Dashboard from './pages/Dashboard';
 import Profiles from './pages/Profiles';
 import Backups from './pages/Backups';
 import Restores from './pages/Restores';
+import AuditLog from './pages/AuditLog';
 import Settings from './pages/Settings';
 import Navigation from './components/Navigation';
 
@@ -105,6 +106,18 @@ function App() {
                 token ? (
                   <ProtectedLayout>
                     <Restores />
+                  </ProtectedLayout>
+                ) : (
+                  <Navigate to="/login" />
+                )
+              }
+            />
+            <Route
+              path="/audit"
+              element={
+                token ? (
+                  <ProtectedLayout>
+                    <AuditLog />
                   </ProtectedLayout>
                 ) : (
                   <Navigate to="/login" />

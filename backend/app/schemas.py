@@ -20,6 +20,8 @@ class DatabaseType(str, Enum):
     MYSQL = "mysql"
     MARIADB = "mariadb"
     MONGODB = "mongodb"
+    REDIS = "redis"
+    SQLITE = "sqlite"
 
 
 class BackupStatus(str, Enum):
@@ -70,40 +72,53 @@ class TokenData(BaseModel):
 class BackupProfileCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     database_type: DatabaseType
-    host: str = Field(..., min_length=1)
-    port: int = Field(..., ge=1, le=65535)
+    host: str = Field(default="local", min_length=1)
+    port: int = Field(default=0, ge=0, le=65535)
     database_name: str = Field(..., min_length=1)
-    username: str = Field(..., min_length=1)
-    password: str
+    username: str = Field(default="")
+    password: str = Field(default="")
     schedule_cron: Optional[str] = None
     retention_days: int = Field(default=30, ge=0)
     compression: bool = True
     encryption: bool = False
     auto_verify: bool = True
+    verify_schedule_cron: Optional[str] = None
+    verify_target_host: Optional[str] = None
+    verify_target_port: Optional[int] = Field(default=None, ge=0, le=65535)
+    verify_target_database: Optional[str] = None
+    verify_target_username: Optional[str] = None
+    verify_target_password: Optional[str] = None
 
 
 class BackupProfileUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     database_type: Optional[DatabaseType] = None
     host: Optional[str] = Field(default=None, min_length=1)
-    port: Optional[int] = Field(default=None, ge=1, le=65535)
+    port: Optional[int] = Field(default=None, ge=0, le=65535)
     database_name: Optional[str] = Field(default=None, min_length=1)
-    username: Optional[str] = Field(default=None, min_length=1)
+    username: Optional[str] = None
     password: Optional[str] = None
     schedule_cron: Optional[str] = None
     retention_days: Optional[int] = Field(default=None, ge=0)
     compression: Optional[bool] = None
     encryption: Optional[bool] = None
     auto_verify: Optional[bool] = None
+    verify_schedule_cron: Optional[str] = None
+    verify_target_host: Optional[str] = None
+    verify_target_port: Optional[int] = Field(default=None, ge=0, le=65535)
+    verify_target_database: Optional[str] = None
+    verify_target_username: Optional[str] = None
+    verify_target_password: Optional[str] = None
+    clear_verify_target: bool = False
 
 
 class TestConnectionRequest(BaseModel):
     profile_id: Optional[int] = None
     database_type: DatabaseType
-    host: str = Field(..., min_length=1)
-    port: int = Field(..., ge=1, le=65535)
+    host: str = Field(default="local", min_length=1)
+    port: int = Field(default=0, ge=0, le=65535)
     database_name: str = Field(..., min_length=1)
-    username: str = Field(..., min_length=1)
+    username: str = Field(default="")
     password: Optional[str] = None
 
 
@@ -123,6 +138,12 @@ class BackupProfileResponse(BaseModel):
     compression: bool
     encryption: bool
     auto_verify: bool = True
+    verify_schedule_cron: Optional[str] = None
+    verify_target_host: Optional[str] = None
+    verify_target_port: Optional[int] = None
+    verify_target_database: Optional[str] = None
+    verify_target_username: Optional[str] = None
+    verify_target_password_configured: bool = False
     is_paused: bool
     created_at: datetime
     updated_at: datetime
@@ -229,11 +250,11 @@ class BackupResponse(BaseModel):
 # Restore schemas
 class RestoreCreate(BaseModel):
     backup_id: int
-    target_host: str = Field(..., min_length=1)
-    target_port: int = Field(..., ge=1, le=65535)
+    target_host: str = Field(default="local", min_length=1)
+    target_port: int = Field(default=0, ge=0, le=65535)
     target_database: str = Field(..., min_length=1)
-    target_username: str = Field(..., min_length=1)
-    target_password: str
+    target_username: str = Field(default="")
+    target_password: str = Field(default="")
 
 
 class RestoreResponse(BaseModel):
@@ -250,3 +271,42 @@ class RestoreResponse(BaseModel):
     completed_at: Optional[datetime]
     error_message: Optional[str]
     created_at: datetime
+
+
+class AuditLogResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: int
+    username: str
+    action: str
+    resource_type: str
+    resource_id: Optional[int] = None
+    summary: str
+    details: Optional[str] = None
+    created_at: datetime
+
+
+class RetentionCandidate(BaseModel):
+    id: int
+    file_path: Optional[str] = None
+    file_size: int = 0
+    created_at: datetime
+    age_days: int
+
+
+class RetentionProfilePreview(BaseModel):
+    profile_id: int
+    profile_name: str
+    database_type: str
+    retention_days: int
+    cutoff_at: Optional[datetime] = None
+    candidate_count: int = 0
+    candidate_bytes: int = 0
+    candidates: List[RetentionCandidate] = Field(default_factory=list)
+
+
+class RetentionPreviewResponse(BaseModel):
+    total_backups: int = 0
+    total_bytes: int = 0
+    profiles: List[RetentionProfilePreview] = Field(default_factory=list)

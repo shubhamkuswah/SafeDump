@@ -4,6 +4,18 @@ All notable changes to SafeDump will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] - 2026-12-31
+
+### Added
+- **Redis & SQLite database adapters (zero new dependencies):**
+  - `backend/app/services/redis_helper.py`: Pure-stdlib RESP2 client exporting portable `safedump-redis-v1` `DUMP`/`PTTL` JSON snapshots (compatible with local Redis, Valkey, and managed Redis where `--rdb` replication is disabled), with structural snapshot validation and `RESTORE ... REPLACE` restores.
+  - `backend/app/services/sqlite_helper.py`: Uses Python's `sqlite3` online backup API (safe under WAL/concurrent writes), `PRAGMA integrity_check` dry-run validation, and atomic temp-file + `os.replace` restores.
+  - Added `REDIS` and `SQLITE` enum values (Alembic revision `0005_v070_features` + idempotent startup migration), profile/restore UI support, and `.db-chip` badges.
+- **Automated scheduled dry-run verification:** Added per-profile `verify_schedule_cron` and optional scratch-DB live restore target fields (with Fernet-encrypted password) to `BackupProfile`. `safedump-worker` reconciles `verify_profile_{id}` cron jobs automatically, executes `execute_scheduled_verify`, logs results to the audit log, fires `verify_failure` alerts on failure, and exposes `next_scheduled_verifications` on `/api/dashboard/stats`.
+- **Audit log (`/audit`):** Added `audit_logs` table, `audit_service.py`, paginated `GET /api/audit` endpoint (with resource/action/search filters), and a new **Audit Log** page + sidebar link recording profile mutations, manual backups, checksum/dry-run/scheduled verifications, restores, alert setting updates, and retention cleanups.
+- **Retention cleanup preview:** Extracted shared `get_retention_candidates()` logic into `retention_service.py`, added read-only `GET /api/backups/retention-preview` and `GET /api/profiles/{id}/retention-preview` endpoints, and added a **Retention preview** modal on the Backups page.
+- **Refreshed documentation screenshots:** Re-captured `docs/screenshots/dashboard.png` (showing the new `Queue` chip) and added `docs/screenshots/audit.png`.
+
 ## [0.6.0] - 2026-12-31
 
 ### Added

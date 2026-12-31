@@ -4,6 +4,7 @@ PostgreSQL-safe background job runner shared by `app.worker` and single-process 
 Uses `SELECT ... FOR UPDATE SKIP LOCKED` on PostgreSQL so multiple workers can poll
 concurrently without ever double-executing a backup or restore job.
 """
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Optional
@@ -12,6 +13,7 @@ from app.auth import decrypt_password
 from app.database import SessionLocal
 from app.models import Backup, BackupProfile, BackupStatus, Restore, RestoreStatus
 from app.services.alert_service import alert_service
+from app.services.audit_service import log_audit
 from app.services.backup_service import backup_service
 from app.services.restore_service import restore_service
 
@@ -203,3 +205,132 @@ def process_one_pending_job() -> bool:
         return True
 
     return False
+
+
+def execute_scheduled_verify(profile_id: int) -> Optional[dict]:
+    """
+    Run scheduled dry-run verification (archive or live scratch-DB restore) against
+    the latest completed backup for a profile. Logs an audit entry and alerts on failure.
+    """
+    db = SessionLocal()
+    try:
+        profile = db.query(BackupProfile).filter(BackupProfile.id == profile_id).first()
+        if not profile or profile.is_paused:
+            return None
+
+        backup = (
+            db.query(Backup)
+            .filter(
+                Backup.profile_id == profile.id,
+                Backup.status == BackupStatus.COMPLETED,
+            )
+            .order_by(Backup.created_at.desc(), Backup.id.desc())
+            .first()
+        )
+        if not backup:
+            logger.info("No completed backup to verify for profile %d", profile_id)
+            return None
+
+        target = None
+        if profile.verify_target_database and (
+            profile.database_type.value == "sqlite" or profile.verify_target_host
+        ):
+            default_port = (
+                5432
+                if profile.database_type.value == "postgresql"
+                else 27017
+                if profile.database_type.value == "mongodb"
+                else 6379
+                if profile.database_type.value == "redis"
+                else 0
+                if profile.database_type.value == "sqlite"
+                else 3306
+            )
+            target_pwd = (
+                decrypt_password(profile.verify_target_password_encrypted)
+                if profile.verify_target_password_encrypted
+                else ""
+            )
+            target = {
+                "target_host": profile.verify_target_host or "local",
+                "target_port": profile.verify_target_port if profile.verify_target_port is not None else default_port,
+                "target_database": profile.verify_target_database,
+                "target_username": profile.verify_target_username or "",
+                "target_password": target_pwd,
+            }
+
+        now = datetime.now(timezone.utc)
+        try:
+            result = restore_service.dry_run_restore(backup, profile, target=target)
+            backup.dry_run_status = "passed" if result["passed"] else "failed"
+            backup.dry_run_at = now
+            backup.dry_run_details = json.dumps(result["summary"])
+            if result["passed"] and result["checksum_verified"]:
+                backup.verified_at = now
+            db.commit()
+
+            log_audit(
+                db,
+                action="backup.scheduled_verify",
+                resource_type="backup",
+                resource_id=backup.id,
+                user_id=profile.user_id,
+                username="scheduler",
+                summary=(
+                    f"Scheduled dry-run ({result['mode']}) "
+                    f"{'passed' if result['passed'] else 'failed'} for backup #{backup.id} ('{profile.name}')"
+                ),
+                details={
+                    "profile_id": profile.id,
+                    "mode": result["mode"],
+                    "passed": result["passed"],
+                    "table_count": result.get("table_count"),
+                },
+            )
+
+            if not result["passed"]:
+                alert_service.send_user_alert(
+                    db=db,
+                    user_id=profile.user_id,
+                    event_kind="verify_failure",
+                    title="Scheduled Dry-Run Verification Failed",
+                    message=f"Scheduled dry-run failed for backup #{backup.id} ('{profile.name}').",
+                    details={
+                        "Profile": profile.name,
+                        "Backup ID": str(backup.id),
+                        "Mode": result["mode"],
+                        "Reason": result["message"][:500],
+                    },
+                )
+            return result
+        except Exception as exc:
+            logger.exception("Scheduled dry-run verification failed for profile %d", profile_id)
+            backup.dry_run_status = "failed"
+            backup.dry_run_at = now
+            backup.dry_run_details = json.dumps({"error": str(exc)[:500]})
+            db.commit()
+            log_audit(
+                db,
+                action="backup.scheduled_verify",
+                resource_type="backup",
+                resource_id=backup.id,
+                user_id=profile.user_id,
+                username="scheduler",
+                summary=f"Scheduled dry-run errored for backup #{backup.id} ('{profile.name}'): {str(exc)[:180]}",
+                details={"profile_id": profile.id, "passed": False, "error": str(exc)[:300]},
+            )
+            alert_service.send_user_alert(
+                db=db,
+                user_id=profile.user_id,
+                event_kind="verify_failure",
+                title="Scheduled Dry-Run Verification Failed",
+                message=f"Scheduled dry-run errored for backup #{backup.id} ('{profile.name}').",
+                details={
+                    "Profile": profile.name,
+                    "Backup ID": str(backup.id),
+                    "Error": str(exc)[:500],
+                },
+            )
+            return None
+    finally:
+        db.close()

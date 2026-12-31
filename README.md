@@ -5,7 +5,7 @@
 [![CI](https://github.com/shubhamkuswah/SafeDump/actions/workflows/ci.yml/badge.svg)](https://github.com/shubhamkuswah/SafeDump/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-SafeDump is a Docker-first backup and restore platform for teams who want reliable **PostgreSQL**, **MySQL**, **MariaDB**, and **MongoDB** backups stored in S3-compatible object storage (MinIO or AWS S3).
+SafeDump is a Docker-first backup and restore platform for teams who want reliable **PostgreSQL**, **MySQL**, **MariaDB**, **MongoDB**, **Redis**, and **SQLite** backups stored in S3-compatible object storage (MinIO or AWS S3).
 
 ---
 
@@ -26,13 +26,17 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 ### Per-User Alert Settings (Webhooks, Email & Event Toggles)
 ![SafeDump Alert Settings](docs/screenshots/settings.png)
 
+### Audit Log & Retention Preview
+![SafeDump Audit Log](docs/screenshots/audit.png)
+
 ---
 
 ## Features
 
 ### Implemented
-- **Multi-database backups & restores:** PostgreSQL **14–17 auto-version-matched** (`pg_dump`/`pg_restore`/`psql`), MySQL, MariaDB (`mysqldump`/`mysql`), and **MongoDB** (`mongodump`/`mongorestore` with mode-0600 password config & BSON archive header inspection)
-- **Automatic post-backup dry-run verification:** Per-profile **Auto-verify** (enabled by default) automatically validates SHA-256 checksum, decryption, decompression, and archive structure (`pg_restore --list`, SQL sanity check, or MongoDB BSON archive prelude) right after every manual or scheduled backup, alerting on failure
+- **Multi-database backups & restores:** PostgreSQL **14–17 auto-version-matched** (`pg_dump`/`pg_restore`/`psql`), MySQL, MariaDB (`mysqldump`/`mysql`), **MongoDB** (`mongodump`/`mongorestore` with mode-0600 password config & BSON archive header inspection), **Redis** (zero-dependency RESP2 `DUMP`/`PTTL` portable snapshots — works even when `--rdb` replication is disabled), and **SQLite** (online backup API + `PRAGMA integrity_check` + atomic restore)
+- **Automatic & scheduled dry-run verification:** Per-profile **Auto-verify** (enabled by default) validates backups right after creation, plus optional **scheduled dry-run verification** (`verify_schedule_cron`) running in `safedump-worker` against either the archive or a configured scratch database target
+- **Audit log & retention preview:** Persistent `/audit` timeline tracking profile changes, backups, restores, verifications, alert updates, and retention cleanups, plus a read-only **Retention Preview** modal showing exactly which backups the next 03:00 UTC cleanup will delete and how much space will be freed
 - **S3-compatible storage:** Local MinIO via `cgr.dev/chainguard/minio` (default Docker profile) or AWS S3 / S3-compatible providers
 - **Streaming dump-level encryption:** Optional per-profile **AES-256-GCM** chunked authenticated encryption (`SFDENC01`, HKDF-SHA256 per-file keys, constant ~64 KiB RAM overhead, on-the-fly decrypted downloads with `?raw=true` option)
 - **Dry-run / test-restore verification:** One-click structural archive validation, plus optional live scratch-DB test restore with table/collection count checks and safety guardrails
@@ -42,11 +46,11 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 - **Credential security:** Fernet authenticated encryption for stored database credentials, transient encrypted restore passwords cleared after completion, and `MYSQL_PWD` env-based auth (no CLI password arguments)
 - **Web UI & REST API:** React + Vite 7 UI, JWT auth, server-side backup search/filtering/pagination, inline notes, profile cloning, connection testing, restore history, and authenticated system health monitoring
 - **Dedicated background worker & multi-worker scaling:** `safedump-worker` runs cron scheduling (single leader via PostgreSQL advisory lock), daily retention cleanup, and queued backup/restore execution (`SELECT ... FOR UPDATE SKIP LOCKED`), allowing `safedump-api` to scale safely to multiple workers (`--workers 2` in prod) with no Redis/Celery required
-- **Alembic migrations:** Versioned database migrations (`0001`–`0004`) alongside zero-friction startup bootstrap
+- **Alembic migrations:** Versioned database migrations (`0001`–`0005`) alongside zero-friction startup bootstrap
 
 ### Roadmap
-- Automated scheduled dry-run restores in ephemeral database containers
-- Redis / SQLite backup adapters
+- Ephemeral Docker container auto-provisioning for zero-config live test restores
+- S3 object-lock / immutable backup retention policies
 
 ---
 
@@ -58,6 +62,8 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 | MySQL      | Supported                    |
 | MariaDB    | Supported                    |
 | MongoDB    | Supported                    |
+| Redis      | Supported (DUMP/PTTL RESP2)  |
+| SQLite     | Supported (online backup + integrity_check) |
 
 ---
 

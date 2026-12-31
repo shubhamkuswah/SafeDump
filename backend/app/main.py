@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import Base, engine
 from app.migrations import run_migrations
-from app.routers import alerts, auth, backups, dashboard, health, profiles, restores
+from app.routers import alerts, audit, auth, backups, dashboard, health, profiles, restores
 
 
 @asynccontextmanager
@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="SafeDump API",
     description="Automated, verified database backup and restore platform",
-    version="0.6.0",
+    version="0.7.0",
     lifespan=lifespan,
 )
 
@@ -48,6 +48,7 @@ app.include_router(backups.router, prefix="/api/backups", tags=["Backups"])
 app.include_router(restores.router, prefix="/api/restores", tags=["Restores"])
 app.include_router(dashboard.router, prefix="/api/dashboard", tags=["Dashboard"])
 app.include_router(alerts.router)
+app.include_router(audit.router)
 app.include_router(health.router)
 
 
@@ -55,7 +56,7 @@ app.include_router(health.router)
 async def root():
     return {
         "message": "SafeDump API",
-        "version": "0.6.0",
+        "version": "0.7.0",
         "docs": "/docs",
     }
 

@@ -14,10 +14,23 @@ from app.services.backup_service import compute_file_sha256
 from app.services.encryption_service import decrypt_file, decrypt_stream, encrypt_file
 from app.services.mongo_helper import MONGO_ARCHIVE_MAGIC, parse_mongo_archive_summary
 from app.services.pg_client import parse_server_major_version, select_pg_binary
+from app.services.redis_helper import (
+    REDIS_SNAPSHOT_FORMAT,
+    parse_redis_db_index,
+    parse_redis_snapshot_summary,
+)
 from app.services.restore_service import (
     has_fatal_pg_restore_error,
     parse_mysql_dump_summary,
     parse_pg_toc_summary,
+)
+from app.services.sqlite_helper import (
+    backup_sqlite_database,
+    inspect_sqlite_backup,
+    restore_sqlite_database,
+)
+from app.services.sqlite_helper import (
+    test_sqlite_connection as check_sqlite_connection,
 )
 
 
@@ -245,3 +258,81 @@ def test_mongo_archive_parser_and_alert_masking():
     assert mask_webhook_url("https://hooks.slack.com/services/T0/B0/SECRET") == "https://hooks.slack.com/…"
     assert classify_webhook_type("https://hooks.slack.com/services/T0/B0/SECRET") == "Slack webhook"
     assert classify_webhook_type("https://discord.com/api/webhooks/1/tok") == "Discord webhook"
+
+
+def test_sqlite_backup_integrity_and_restore():
+    import sqlite3
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src = os.path.join(tmpdir, "src.db")
+        bkp = os.path.join(tmpdir, "backup.sqlite")
+        dst = os.path.join(tmpdir, "restored.db")
+
+        conn = sqlite3.connect(src)
+        conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)")
+        conn.execute("INSERT INTO users (name) VALUES ('alice'), ('bob')")
+        conn.commit()
+        conn.close()
+
+        conn_info = check_sqlite_connection(src)
+        assert conn_info["success"] is True
+        assert "1 table(s)" in conn_info["message"]
+
+        backup_sqlite_database(src, bkp)
+        summary = inspect_sqlite_backup(bkp)
+        assert summary["valid"] is True
+        assert summary["integrity"] == "ok"
+        assert summary["tables"] == 1
+
+        restore_sqlite_database(bkp, dst)
+        rconn = sqlite3.connect(dst)
+        rows = rconn.execute("SELECT name FROM users ORDER BY id").fetchall()
+        rconn.close()
+        assert rows == [("alice",), ("bob",)]
+
+        # Corrupt file must fail integrity check
+        bad = os.path.join(tmpdir, "bad.sqlite")
+        with open(bad, "wb") as f:
+            f.write(b"not a sqlite db at all")
+        assert inspect_sqlite_backup(bad)["valid"] is False
+
+
+def test_redis_snapshot_parser_and_db_index():
+    import json
+
+    assert parse_redis_db_index("0") == 0
+    assert parse_redis_db_index("db3") == 3
+    assert parse_redis_db_index("") == 0
+    with pytest.raises(ValueError):
+        parse_redis_db_index("not_a_number")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        snap = os.path.join(tmpdir, "redis.json")
+        fake_dump = b"\x00\x05hello\x09\x00" + b"\x00" * 8
+        with open(snap, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "format": REDIS_SNAPSHOT_FORMAT,
+                    "db_index": 0,
+                    "key_count": 1,
+                    "types": {"string": 1},
+                    "keys": [
+                        {
+                            "key_b64": base64.b64encode(b"greeting").decode("ascii"),
+                            "type": "string",
+                            "pttl_ms": 0,
+                            "dump_b64": base64.b64encode(fake_dump).decode("ascii"),
+                        }
+                    ],
+                },
+                f,
+            )
+        summary = parse_redis_snapshot_summary(snap)
+        assert summary["valid"] is True
+        assert summary["keys"] == 1
+        assert summary["types"] == {"string": 1}
+
+        bad_snap = os.path.join(tmpdir, "bad.json")
+        with open(bad_snap, "w", encoding="utf-8") as f:
+            json.dump({"format": "wrong"}, f)
+        assert parse_redis_snapshot_summary(bad_snap)["valid"] is False

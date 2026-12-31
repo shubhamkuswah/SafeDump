@@ -8,6 +8,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import Backup, BackupProfile, BackupStatus, Restore, RestoreStatus, User
 from app.schemas import PaginatedResponse, RestoreCreate, RestoreResponse
+from app.services.audit_service import log_audit
 from app.services.job_runner import execute_restore_job
 
 router = APIRouter()
@@ -51,6 +52,16 @@ async def create_restore(
     db.add(db_restore)
     db.commit()
     db.refresh(db_restore)
+
+    log_audit(
+        db,
+        action="restore.create",
+        resource_type="restore",
+        resource_id=db_restore.id,
+        user=current_user,
+        summary=f"Triggered restore #{db_restore.id} from backup #{backup.id} to '{restore_data.target_database}'",
+        details={"backup_id": backup.id, "target_host": restore_data.target_host, "target_database": restore_data.target_database},
+    )
 
     if settings.RUN_SCHEDULER_IN_API:
         background_tasks.add_task(execute_restore_job, db_restore.id)

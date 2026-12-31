@@ -20,6 +20,7 @@ import {
   ChevronLeft,
   ChevronRight,
   AlertTriangle,
+  CalendarClock,
 } from 'lucide-react';
 import {
   getProfiles,
@@ -31,6 +32,7 @@ import {
   verifyBackup,
   dryRunRestore,
   updateBackupNotes,
+  getRetentionPreview,
 } from '../api';
 import { StatusBadge } from '../components/StatusBadge';
 import ConfirmModal from '../components/ConfirmModal';
@@ -100,6 +102,9 @@ function Backups() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [creatingProfileId, setCreatingProfileId] = useState('');
+  const [retentionOpen, setRetentionOpen] = useState(false);
+  const [retentionLoading, setRetentionLoading] = useState(false);
+  const [retentionData, setRetentionData] = useState(null);
 
   const menuContainerRef = useRef(null);
 
@@ -178,15 +183,19 @@ function Backups() {
     const src = profileMap.get(backup.profile_id);
     setRestoreBackup(backup);
     setRestoreData({
-      target_host: '',
+      target_host: src?.database_type === 'sqlite' ? 'local' : '',
       target_port:
         src?.database_type === 'postgresql'
           ? 5432
           : src?.database_type === 'mongodb'
           ? 27017
+          : src?.database_type === 'redis'
+          ? 6379
+          : src?.database_type === 'sqlite'
+          ? 0
           : 3306,
       target_database: '',
-      target_username: '',
+      target_username: src?.database_type === 'sqlite' ? 'sqlite' : '',
       target_password: '',
     });
   };
@@ -202,6 +211,19 @@ function Backups() {
       target_database: src.database_name,
       target_username: src.username,
     }));
+  };
+
+  const openRetentionPreview = async () => {
+    setRetentionOpen(true);
+    setRetentionLoading(true);
+    try {
+      const res = await getRetentionPreview(profileFilter);
+      setRetentionData(res.data);
+    } catch {
+      toast.error('Failed to load retention preview');
+    } finally {
+      setRetentionLoading(false);
+    }
   };
 
   const handleRunNewBackup = async () => {
@@ -339,6 +361,10 @@ function Backups() {
         </div>
         {profiles.length > 0 && (
           <div className="page-header-actions">
+            <button type="button" className="btn btn-secondary" onClick={openRetentionPreview}>
+              <CalendarClock size={15} aria-hidden="true" />
+              Retention preview
+            </button>
             <select
               className="select"
               style={{ width: 'auto', minWidth: 180 }}
@@ -897,72 +923,92 @@ function Backups() {
                   </div>
                 )}
 
-                <div className="form-grid-2">
-                  <div className="field">
-                    <label className="field-label" htmlFor="rs-host">Target host</label>
-                    <input
-                      id="rs-host"
-                      type="text"
-                      className="input mono"
-                      value={restoreData.target_host}
-                      onChange={(e) => setRestoreData({ ...restoreData, target_host: e.target.value })}
-                      placeholder="host.docker.internal"
-                      required
-                    />
+                {restoreSource?.database_type !== 'sqlite' && (
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label className="field-label" htmlFor="rs-host">Target host</label>
+                      <input
+                        id="rs-host"
+                        type="text"
+                        className="input mono"
+                        value={restoreData.target_host}
+                        onChange={(e) => setRestoreData({ ...restoreData, target_host: e.target.value })}
+                        placeholder="host.docker.internal"
+                        required
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="rs-port">Port</label>
+                      <input
+                        id="rs-port"
+                        type="number"
+                        className="input mono tabular"
+                        value={restoreData.target_port}
+                        onChange={(e) => setRestoreData({ ...restoreData, target_port: parseInt(e.target.value, 10) || '' })}
+                        min={1}
+                        max={65535}
+                        required
+                      />
+                    </div>
                   </div>
-                  <div className="field">
-                    <label className="field-label" htmlFor="rs-port">Port</label>
-                    <input
-                      id="rs-port"
-                      type="number"
-                      className="input mono tabular"
-                      value={restoreData.target_port}
-                      onChange={(e) => setRestoreData({ ...restoreData, target_port: parseInt(e.target.value, 10) || '' })}
-                      min={1}
-                      max={65535}
-                      required
-                    />
-                  </div>
-                </div>
+                )}
 
                 <div className="field">
-                  <label className="field-label" htmlFor="rs-db">Target database</label>
+                  <label className="field-label" htmlFor="rs-db">
+                    {restoreSource?.database_type === 'sqlite'
+                      ? 'Target SQLite file path'
+                      : restoreSource?.database_type === 'redis'
+                      ? 'Target Redis DB index'
+                      : 'Target database'}
+                  </label>
                   <input
                     id="rs-db"
                     type="text"
                     className="input mono"
                     value={restoreData.target_database}
                     onChange={(e) => setRestoreData({ ...restoreData, target_database: e.target.value })}
-                    placeholder="app_restored"
+                    placeholder={
+                      restoreSource?.database_type === 'sqlite'
+                        ? '/data/restored.db'
+                        : restoreSource?.database_type === 'redis'
+                        ? '1'
+                        : 'app_restored'
+                    }
                     required
                   />
                 </div>
 
-                <div className="form-grid-2">
-                  <div className="field">
-                    <label className="field-label" htmlFor="rs-user">Username</label>
-                    <input
-                      id="rs-user"
-                      type="text"
-                      className="input mono"
-                      value={restoreData.target_username}
-                      onChange={(e) => setRestoreData({ ...restoreData, target_username: e.target.value })}
-                      required
-                    />
+                {restoreSource?.database_type !== 'sqlite' && (
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label className="field-label" htmlFor="rs-user">
+                        Username {restoreSource?.database_type === 'redis' && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>}
+                      </label>
+                      <input
+                        id="rs-user"
+                        type="text"
+                        className="input mono"
+                        value={restoreData.target_username}
+                        onChange={(e) => setRestoreData({ ...restoreData, target_username: e.target.value })}
+                        required={restoreSource?.database_type !== 'redis'}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="rs-pass">
+                        Password {restoreSource?.database_type === 'redis' && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span>}
+                      </label>
+                      <input
+                        id="rs-pass"
+                        type="password"
+                        className="input"
+                        value={restoreData.target_password}
+                        onChange={(e) => setRestoreData({ ...restoreData, target_password: e.target.value })}
+                        autoComplete="new-password"
+                        required={restoreSource?.database_type !== 'redis'}
+                      />
+                    </div>
                   </div>
-                  <div className="field">
-                    <label className="field-label" htmlFor="rs-pass">Password</label>
-                    <input
-                      id="rs-pass"
-                      type="password"
-                      className="input"
-                      value={restoreData.target_password}
-                      onChange={(e) => setRestoreData({ ...restoreData, target_password: e.target.value })}
-                      autoComplete="new-password"
-                      required
-                    />
-                  </div>
-                </div>
+                )}
               </div>
 
               <div className="modal-footer">
@@ -993,6 +1039,74 @@ function Backups() {
         onConfirm={confirmDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {retentionOpen && (
+        <div
+          className="overlay-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="retention-modal-title"
+          onClick={() => setRetentionOpen(false)}
+        >
+          <div className="modal" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 id="retention-modal-title" className="modal-title">Retention Cleanup Preview</h2>
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={() => setRetentionOpen(false)}
+                aria-label="Close preview"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="modal-body">
+              {retentionLoading ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--text-muted)', padding: '16px 0' }}>
+                  <Loader2 size={15} className="spinner" /> Computing eligible backups…
+                </div>
+              ) : retentionData ? (
+                <>
+                  <div className={`callout ${retentionData.total_backups > 0 ? 'callout-warning' : 'callout-success'}`} style={{ marginBottom: 14 }}>
+                    <span>
+                      {retentionData.total_backups > 0
+                        ? `${retentionData.total_backups} backup(s) (${formatBytes(retentionData.total_bytes)}) would be deleted by the next daily 03:00 UTC cleanup.`
+                        : 'No completed backups are currently past their retention window.'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {retentionData.profiles.map((p) => (
+                      <div key={p.profile_id} className="panel" style={{ padding: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span className={`db-chip ${p.database_type}`}>{dbLabel(p.database_type)}</span>
+                            <strong style={{ fontSize: 13.5 }}>{p.profile_name}</strong>
+                          </div>
+                          <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                            {p.retention_days === 0 ? 'Keep forever' : `${p.retention_days}d retention`}
+                          </span>
+                        </div>
+                        {p.candidate_count > 0 && (
+                          <div style={{ marginTop: 8, fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                            {p.candidate_count} eligible ({formatBytes(p.candidate_bytes)}):{' '}
+                            {p.candidates.slice(0, 6).map((c) => `#${c.id} (${c.age_days}d)`).join(', ')}
+                            {p.candidates.length > 6 ? ` +${p.candidates.length - 6} more` : ''}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary" onClick={() => setRetentionOpen(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

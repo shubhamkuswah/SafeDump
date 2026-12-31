@@ -15,13 +15,24 @@ from app.schemas import (
     BackupProfileCreate,
     BackupProfileResponse,
     BackupProfileUpdate,
+    RetentionPreviewResponse,
     TestConnectionRequest,
 )
+from app.services.audit_service import log_audit
 from app.services.mongo_helper import test_mongo_connection
 from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
+from app.services.redis_helper import test_redis_connection
+from app.services.retention_service import get_retention_candidates
+from app.services.sqlite_helper import test_sqlite_connection
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def _serialize_profile(profile: BackupProfile) -> BackupProfileResponse:
+    resp = BackupProfileResponse.model_validate(profile)
+    resp.verify_target_password_configured = bool(profile.verify_target_password_encrypted)
+    return resp
 
 
 def _validate_cron(cron_expression: str | None) -> None:
@@ -43,33 +54,66 @@ async def create_profile(
     db: Session = Depends(get_db),
 ):
     _validate_cron(profile_data.schedule_cron)
-    encrypted_pwd = encrypt_password(profile_data.password)
+    _validate_cron(profile_data.verify_schedule_cron)
+    encrypted_pwd = encrypt_password(profile_data.password or "")
+    verify_pwd_enc = (
+        encrypt_password(profile_data.verify_target_password)
+        if profile_data.verify_target_password
+        else None
+    )
+
+    host = profile_data.host.strip() if profile_data.host else "local"
+    port = profile_data.port
+    if profile_data.database_type == DatabaseType.REDIS and port == 0:
+        port = 6379
+    elif profile_data.database_type == DatabaseType.SQLITE:
+        host = "local"
+        port = 0
 
     db_profile = BackupProfile(
         user_id=current_user.id,
         name=profile_data.name,
         database_type=profile_data.database_type,
-        host=profile_data.host,
-        port=profile_data.port,
+        host=host,
+        port=port,
         database_name=profile_data.database_name,
-        username=profile_data.username,
+        username=profile_data.username or ("sqlite" if profile_data.database_type == DatabaseType.SQLITE else ""),
         encrypted_password=encrypted_pwd,
         schedule_cron=profile_data.schedule_cron or None,
         retention_days=profile_data.retention_days,
         compression=profile_data.compression,
         encryption=profile_data.encryption,
         auto_verify=profile_data.auto_verify,
+        verify_schedule_cron=profile_data.verify_schedule_cron or None,
+        verify_target_host=(profile_data.verify_target_host or "").strip() or None,
+        verify_target_port=profile_data.verify_target_port,
+        verify_target_database=(profile_data.verify_target_database or "").strip() or None,
+        verify_target_username=(profile_data.verify_target_username or "").strip() or None,
+        verify_target_password_encrypted=verify_pwd_enc,
     )
     db.add(db_profile)
     db.commit()
     db.refresh(db_profile)
 
-    if settings.RUN_SCHEDULER_IN_API and db_profile.schedule_cron:
+    if settings.RUN_SCHEDULER_IN_API:
         from app.services.scheduler_service import scheduler_service
 
-        scheduler_service.add_scheduled_backup(db_profile.id, db_profile.schedule_cron)
+        if db_profile.schedule_cron:
+            scheduler_service.add_scheduled_backup(db_profile.id, db_profile.schedule_cron)
+        if db_profile.verify_schedule_cron:
+            scheduler_service.add_scheduled_verify(db_profile.id, db_profile.verify_schedule_cron)
 
-    return db_profile
+    log_audit(
+        db,
+        action="profile.create",
+        resource_type="profile",
+        resource_id=db_profile.id,
+        user=current_user,
+        summary=f"Created backup profile '{db_profile.name}' ({db_profile.database_type.value})",
+        details={"database_type": db_profile.database_type.value, "encryption": db_profile.encryption},
+    )
+
+    return _serialize_profile(db_profile)
 
 
 @router.get("", response_model=List[BackupProfileResponse])
@@ -77,7 +121,8 @@ async def list_profiles(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return db.query(BackupProfile).filter(BackupProfile.user_id == current_user.id).all()
+    profiles = db.query(BackupProfile).filter(BackupProfile.user_id == current_user.id).all()
+    return [_serialize_profile(p) for p in profiles]
 
 
 @router.get("/{profile_id}", response_model=BackupProfileResponse)
@@ -92,7 +137,7 @@ async def get_profile(
     ).first()
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
-    return profile
+    return _serialize_profile(profile)
 
 
 @router.put("/{profile_id}", response_model=BackupProfileResponse)
@@ -110,10 +155,15 @@ async def update_profile(
         raise HTTPException(status_code=404, detail="Profile not found")
 
     update_data = profile_data.model_dump(exclude_unset=True)
+    clear_verify_target = bool(update_data.pop("clear_verify_target", False))
 
     if "schedule_cron" in update_data:
         _validate_cron(update_data["schedule_cron"])
         update_data["schedule_cron"] = update_data["schedule_cron"] or None
+
+    if "verify_schedule_cron" in update_data:
+        _validate_cron(update_data["verify_schedule_cron"])
+        update_data["verify_schedule_cron"] = update_data["verify_schedule_cron"] or None
 
     # Only update password if a non-empty value was supplied
     if "password" in update_data:
@@ -121,21 +171,53 @@ async def update_profile(
         if raw_pwd:
             update_data["encrypted_password"] = encrypt_password(raw_pwd)
 
+    if clear_verify_target:
+        update_data["verify_target_host"] = None
+        update_data["verify_target_port"] = None
+        update_data["verify_target_database"] = None
+        update_data["verify_target_username"] = None
+        update_data["verify_target_password_encrypted"] = None
+        update_data.pop("verify_target_password", None)
+    elif "verify_target_password" in update_data:
+        raw_vpwd = update_data.pop("verify_target_password")
+        if raw_vpwd:
+            update_data["verify_target_password_encrypted"] = encrypt_password(raw_vpwd)
+
+    for key in ("verify_target_host", "verify_target_database", "verify_target_username"):
+        if key in update_data and isinstance(update_data[key], str):
+            update_data[key] = update_data[key].strip() or None
+
     for key, value in update_data.items():
         setattr(profile, key, value)
 
     db.commit()
     db.refresh(profile)
 
-    if settings.RUN_SCHEDULER_IN_API and "schedule_cron" in update_data:
+    if settings.RUN_SCHEDULER_IN_API:
         from app.services.scheduler_service import scheduler_service
 
-        if profile.schedule_cron and not profile.is_paused:
-            scheduler_service.add_scheduled_backup(profile.id, profile.schedule_cron)
-        else:
-            scheduler_service.remove_scheduled_backup(profile.id)
+        if "schedule_cron" in update_data:
+            if profile.schedule_cron and not profile.is_paused:
+                scheduler_service.add_scheduled_backup(profile.id, profile.schedule_cron)
+            else:
+                scheduler_service.remove_scheduled_backup(profile.id)
+        if "verify_schedule_cron" in update_data:
+            if profile.verify_schedule_cron and not profile.is_paused:
+                scheduler_service.add_scheduled_verify(profile.id, profile.verify_schedule_cron)
+            else:
+                scheduler_service.remove_scheduled_verify(profile.id)
 
-    return profile
+    log_audit(
+        db,
+        action="profile.update",
+        resource_type="profile",
+        resource_id=profile.id,
+        user=current_user,
+        summary=f"Updated backup profile '{profile.name}'",
+        details={"fields": sorted(k for k in update_data.keys() if "password" not in k)},
+    )
+
+    return _serialize_profile(profile)
 
 
 @router.delete("/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -157,6 +239,10 @@ async def delete_profile(
         from app.services.scheduler_service import scheduler_service
 
         scheduler_service.remove_scheduled_backup(profile_id)
+        scheduler_service.remove_scheduled_verify(profile_id)
+
+    profile_name = profile.name
+    backup_count = len(profile.backups)
 
     # Best-effort cleanup of stored dump files before cascade-deleting DB rows
     for backup in profile.backups:
@@ -168,6 +254,15 @@ async def delete_profile(
 
     db.delete(profile)
     db.commit()
+
+    log_audit(
+        db,
+        action="profile.delete",
+        resource_type="profile",
+        resource_id=profile_id,
+        user=current_user,
+        summary=f"Deleted backup profile '{profile_name}' ({backup_count} backup(s) removed)",
+    )
     return None
 
 
@@ -267,6 +362,18 @@ async def test_connection(
                 password,
             )
 
+        if profile_data.database_type == DatabaseType.REDIS:
+            return test_redis_connection(
+                profile_data.host,
+                profile_data.port or 6379,
+                profile_data.database_name,
+                username=profile_data.username or "",
+                password=password or "",
+            )
+
+        if profile_data.database_type == DatabaseType.SQLITE:
+            return test_sqlite_connection(profile_data.database_name)
+
         return {"success": False, "message": f"Unsupported database type: {profile_data.database_type}"}
     except subprocess.TimeoutExpired:
         return {"success": False, "message": "Connection timeout after 10 seconds"}
@@ -302,12 +409,43 @@ async def clone_profile(
         compression=original.compression,
         encryption=original.encryption,
         auto_verify=original.auto_verify,
-        is_paused=bool(original.schedule_cron),
+        verify_schedule_cron=original.verify_schedule_cron,
+        verify_target_host=original.verify_target_host,
+        verify_target_port=original.verify_target_port,
+        verify_target_database=original.verify_target_database,
+        verify_target_username=original.verify_target_username,
+        verify_target_password_encrypted=original.verify_target_password_encrypted,
+        is_paused=bool(original.schedule_cron or original.verify_schedule_cron),
     )
     db.add(cloned)
     db.commit()
     db.refresh(cloned)
-    return cloned
+
+    log_audit(
+        db,
+        action="profile.clone",
+        resource_type="profile",
+        resource_id=cloned.id,
+        user=current_user,
+        summary=f"Cloned backup profile '{original.name}' to '{cloned.name}'",
+    )
+    return _serialize_profile(cloned)
+
+
+@router.get("/{profile_id}/retention-preview", response_model=RetentionPreviewResponse)
+async def profile_retention_preview(
+    profile_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Preview which backups would be removed by retention cleanup for this profile."""
+    profile = db.query(BackupProfile).filter(
+        BackupProfile.id == profile_id,
+        BackupProfile.user_id == current_user.id,
+    ).first()
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    return get_retention_candidates(db, user_id=current_user.id, profile_id=profile_id)
 
 
 @router.post("/{profile_id}/pause")
@@ -323,7 +461,7 @@ async def pause_schedule(
     ).first()
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
-    if not profile.schedule_cron:
+    if not profile.schedule_cron and not profile.verify_schedule_cron:
         raise HTTPException(status_code=400, detail="Profile has no schedule")
 
     profile.is_paused = True
@@ -332,6 +470,15 @@ async def pause_schedule(
         from app.services.scheduler_service import scheduler_service
 
         scheduler_service.remove_scheduled_backup(profile_id)
+        scheduler_service.remove_scheduled_verify(profile_id)
+    log_audit(
+        db,
+        action="profile.pause",
+        resource_type="profile",
+        resource_id=profile_id,
+        user=current_user,
+        summary=f"Paused schedule for profile '{profile.name}'",
+    )
     return {"message": "Schedule paused successfully", "is_paused": True}
 
 
@@ -348,7 +495,7 @@ async def resume_schedule(
     ).first()
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
-    if not profile.schedule_cron:
+    if not profile.schedule_cron and not profile.verify_schedule_cron:
         raise HTTPException(status_code=400, detail="Profile has no schedule")
 
     profile.is_paused = False
@@ -356,5 +503,16 @@ async def resume_schedule(
     if settings.RUN_SCHEDULER_IN_API:
         from app.services.scheduler_service import scheduler_service
 
-        scheduler_service.add_scheduled_backup(profile_id, profile.schedule_cron)
+        if profile.schedule_cron:
+            scheduler_service.add_scheduled_backup(profile_id, profile.schedule_cron)
+        if profile.verify_schedule_cron:
+            scheduler_service.add_scheduled_verify(profile_id, profile.verify_schedule_cron)
+    log_audit(
+        db,
+        action="profile.resume",
+        resource_type="profile",
+        resource_id=profile_id,
+        user=current_user,
+        summary=f"Resumed schedule for profile '{profile.name}'",
+    )
     return {"message": "Schedule resumed successfully", "is_paused": False}

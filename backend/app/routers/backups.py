@@ -21,12 +21,15 @@ from app.schemas import (
     DryRunRestoreRequest,
     DryRunRestoreResponse,
     PaginatedResponse,
+    RetentionPreviewResponse,
 )
 from app.services.alert_service import alert_service
+from app.services.audit_service import log_audit
 from app.services.backup_service import backup_service
 from app.services.encryption_service import decrypt_stream
 from app.services.job_runner import execute_backup_job
 from app.services.restore_service import restore_service
+from app.services.retention_service import get_retention_candidates
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -60,9 +63,36 @@ async def create_backup(
     db.commit()
     db.refresh(db_backup)
 
+    log_audit(
+        db,
+        action="backup.create",
+        resource_type="backup",
+        resource_id=db_backup.id,
+        user=current_user,
+        summary=f"Queued manual backup #{db_backup.id} for profile '{profile.name}'",
+        details={"profile_id": profile.id},
+    )
+
     if settings.RUN_SCHEDULER_IN_API:
         background_tasks.add_task(execute_backup_job, db_backup.id)
     return db_backup
+
+
+@router.get("/retention-preview", response_model=RetentionPreviewResponse)
+async def retention_preview(
+    profile_id: Optional[int] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Preview which completed backups would be deleted by the next retention cleanup."""
+    if profile_id is not None:
+        prof = db.query(BackupProfile).filter(
+            BackupProfile.id == profile_id,
+            BackupProfile.user_id == current_user.id,
+        ).first()
+        if not prof:
+            raise HTTPException(status_code=404, detail="Profile not found")
+    return get_retention_candidates(db, user_id=current_user.id, profile_id=profile_id)
 
 
 @router.get("", response_model=PaginatedResponse[BackupResponse])
@@ -192,6 +222,10 @@ async def dry_run_restore_backup(
                 if profile.database_type.value == "postgresql"
                 else 27017
                 if profile.database_type.value == "mongodb"
+                else 6379
+                if profile.database_type.value == "redis"
+                else 0
+                if profile.database_type.value == "sqlite"
                 else 3306
             ),
             "target_database": payload.target_database,
@@ -227,6 +261,19 @@ async def dry_run_restore_backup(
     backup.dry_run_at = now
     backup.dry_run_details = json.dumps(result["summary"])
     db.commit()
+
+    log_audit(
+        db,
+        action="backup.dry_run",
+        resource_type="backup",
+        resource_id=backup.id,
+        user=current_user,
+        summary=(
+            f"Dry-run ({result['mode']}) {'passed' if result['passed'] else 'failed'} "
+            f"for backup #{backup.id} ('{profile.name}')"
+        ),
+        details={"mode": result["mode"], "passed": result["passed"], "table_count": result.get("table_count")},
+    )
 
     if not result["passed"]:
         alert_service.send_user_alert(
@@ -297,6 +344,16 @@ async def verify_backup(
             },
         )
 
+    log_audit(
+        db,
+        action="backup.verify",
+        resource_type="backup",
+        resource_id=backup.id,
+        user=current_user,
+        summary=f"Checksum verification {'passed' if verified else 'failed'} for backup #{backup.id}",
+        details={"verified": verified},
+    )
+
     return BackupVerifyResponse(
         backup_id=backup.id,
         verified=verified,
@@ -350,4 +407,12 @@ async def delete_backup(
 
     db.delete(backup)
     db.commit()
+    log_audit(
+        db,
+        action="backup.delete",
+        resource_type="backup",
+        resource_id=backup_id,
+        user=current_user,
+        summary=f"Deleted backup #{backup_id}",
+    )
     return None

@@ -48,6 +48,7 @@ export const testConnection = (data) => api.post('/api/profiles/test-connection'
 export const cloneProfile = (id) => api.post(`/api/profiles/${id}/clone`);
 export const pauseSchedule = (id) => api.post(`/api/profiles/${id}/pause`);
 export const resumeSchedule = (id) => api.post(`/api/profiles/${id}/resume`);
+export const getProfileRetentionPreview = (id) => api.get(`/api/profiles/${id}/retention-preview`);
 
 // Backups
 export const getBackups = ({ profileId, status, search, limit = 25, offset = 0 } = {}) => {
@@ -69,6 +70,10 @@ export const dryRunRestore = (id, target = null) =>
   target ? api.post(`/api/backups/${id}/dry-run`, target) : api.post(`/api/backups/${id}/dry-run`);
 export const updateBackupNotes = (id, notes) =>
   api.patch(`/api/backups/${id}/notes`, { notes });
+export const getRetentionPreview = (profileId = null) =>
+  api.get('/api/backups/retention-preview', {
+    params: profileId && profileId !== 'all' ? { profile_id: profileId } : undefined,
+  });
 
 // Restores
 export const getRestores = (limit = 25, offset = 0) =>
@@ -82,5 +87,12 @@ export const getAlertSettings = () => api.get('/api/alerts/settings');
 export const updateAlertSettings = (data) => api.put('/api/alerts/settings', data);
 export const sendTestAlert = () => api.post('/api/alerts/test');
 export const getSystemHealth = () => api.get('/api/health');
+export const getAuditLogs = ({ action, resourceType, search, limit = 25, offset = 0 } = {}) => {
+  const params = { limit, offset };
+  if (action && action !== 'all') params.action = action;
+  if (resourceType && resourceType !== 'all') params.resource_type = resourceType;
+  if (search && search.trim()) params.search = search.trim();
+  return api.get('/api/audit', { params });
+};
 
 export default api;

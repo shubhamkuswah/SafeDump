@@ -70,5 +70,7 @@ export function dbLabel(type) {
   if (type === 'mysql') return 'MySQL';
   if (type === 'mariadb') return 'MariaDB';
   if (type === 'mongodb') return 'Mongo';
+  if (type === 'redis') return 'Redis';
+  if (type === 'sqlite') return 'SQLite';
   return (type || '').toUpperCase();
 }

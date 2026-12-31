@@ -68,26 +68,40 @@ async def get_dashboard_stats(
     success_rate = (success_count / len(recent_backups) * 100) if recent_backups else 0
 
     scheduled_jobs = []
+    scheduled_verifications = []
     scheduled_profiles = db.query(BackupProfile).filter(
         BackupProfile.user_id == current_user.id,
-        BackupProfile.schedule_cron.isnot(None),
-        BackupProfile.schedule_cron != "",
         BackupProfile.is_paused == False,  # noqa: E712
     ).all()
     for profile in scheduled_profiles:
-        try:
-            trigger = CronTrigger.from_crontab(profile.schedule_cron)
-            next_run = trigger.get_next_fire_time(None, now)
-            if next_run:
-                scheduled_jobs.append({
-                    "profile_id": profile.id,
-                    "profile_name": profile.name,
-                    "next_run": next_run.isoformat(),
-                })
-        except ValueError:
-            continue
+        if profile.schedule_cron and profile.schedule_cron.strip():
+            try:
+                trigger = CronTrigger.from_crontab(profile.schedule_cron)
+                next_run = trigger.get_next_fire_time(None, now)
+                if next_run:
+                    scheduled_jobs.append({
+                        "profile_id": profile.id,
+                        "profile_name": profile.name,
+                        "next_run": next_run.isoformat(),
+                    })
+            except ValueError:
+                pass
+        if profile.verify_schedule_cron and profile.verify_schedule_cron.strip():
+            try:
+                vtrigger = CronTrigger.from_crontab(profile.verify_schedule_cron)
+                vnext = vtrigger.get_next_fire_time(None, now)
+                if vnext:
+                    scheduled_verifications.append({
+                        "profile_id": profile.id,
+                        "profile_name": profile.name,
+                        "mode": "live_restore" if profile.verify_target_database else "archive",
+                        "next_run": vnext.isoformat(),
+                    })
+            except ValueError:
+                pass
 
     scheduled_jobs.sort(key=lambda x: x["next_run"])
+    scheduled_verifications.sort(key=lambda x: x["next_run"])
 
     return {
         "total_profiles": total_profiles,
@@ -107,4 +121,5 @@ async def get_dashboard_stats(
             for backup, profile_name in recent_failures[:5]
         ],
         "next_scheduled_backups": scheduled_jobs[:5],
+        "next_scheduled_verifications": scheduled_verifications[:5],
     }

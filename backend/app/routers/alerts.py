@@ -11,6 +11,7 @@ from app.schemas import (
     UserAlertSettingsUpdate,
 )
 from app.services.alert_service import alert_service
+from app.services.audit_service import log_audit
 
 router = APIRouter(prefix="/api/alerts", tags=["Alerts"])
 
@@ -72,6 +73,18 @@ async def update_alert_settings(
 
     db.commit()
     db.refresh(cfg)
+    log_audit(
+        db,
+        action="alerts.update",
+        resource_type="settings",
+        user=current_user,
+        summary="Updated per-user alert settings",
+        details={
+            "webhook_enabled": cfg.webhook_enabled,
+            "email_enabled": cfg.email_enabled,
+            "clear_webhook": payload.clear_webhook,
+        },
+    )
     return alert_service.get_user_settings_response(db=db, user_id=current_user.id)
 
 

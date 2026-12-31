@@ -359,3 +359,101 @@ def test_worker_job_runner_claims_and_executes_jobs(client: TestClient, monkeypa
 
     # Queue is empty again
     assert job_runner.process_one_pending_job() is False
+
+
+def test_audit_log_retention_preview_and_scheduled_verify(client: TestClient, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    headers = _auth_headers(client)
+    monkeypatch.setattr(job_runner, "SessionLocal", TestingSessionLocal)
+
+    # Create profile with retention=7 and verify_schedule_cron
+    res = client.post(
+        "/api/profiles",
+        headers=headers,
+        json={
+            "name": "Audit & Verify PG",
+            "database_type": "postgresql",
+            "host": "db.internal",
+            "port": 5432,
+            "database_name": "appdb",
+            "username": "postgres",
+            "password": "secret",
+            "retention_days": 7,
+            "verify_schedule_cron": "0 6 * * 0",
+        },
+    )
+    assert res.status_code == 201
+    profile_id = res.json()["id"]
+
+    # Dashboard reports next_scheduled_verifications statelessly
+    stats = client.get("/api/dashboard/stats", headers=headers)
+    assert stats.status_code == 200
+    assert len(stats.json()["next_scheduled_verifications"]) == 1
+    assert stats.json()["next_scheduled_verifications"][0]["mode"] == "archive"
+
+    # Seed one old backup (eligible for retention) and one recent backup
+    db = TestingSessionLocal()
+    old_b = Backup(
+        profile_id=profile_id,
+        status=BackupStatus.COMPLETED,
+        file_path="backups/1/old.dump.gz",
+        file_size=4096,
+        created_at=datetime.now(timezone.utc) - timedelta(days=15),
+    )
+    new_b = Backup(
+        profile_id=profile_id,
+        status=BackupStatus.COMPLETED,
+        file_path="backups/1/new.dump.gz",
+        file_size=2048,
+        created_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    db.add_all([old_b, new_b])
+    db.commit()
+    old_id, new_id = old_b.id, new_b.id
+    db.close()
+
+    # Retention preview should select only the 15-day-old backup
+    preview = client.get("/api/backups/retention-preview", headers=headers)
+    assert preview.status_code == 200
+    pdata = preview.json()
+    assert pdata["total_backups"] == 1
+    assert pdata["total_bytes"] == 4096
+    assert pdata["profiles"][0]["candidates"][0]["id"] == old_id
+
+    prof_preview = client.get(f"/api/profiles/{profile_id}/retention-preview", headers=headers)
+    assert prof_preview.status_code == 200
+    assert prof_preview.json()["total_backups"] == 1
+
+    # Scheduled verify runs against the latest completed backup (new_b)
+    seen_backup_ids = []
+
+    def _fake_dry_run(bkp, _prof, target=None):
+        seen_backup_ids.append(bkp.id)
+        return {
+            "passed": True,
+            "mode": "archive",
+            "checksum_verified": True,
+            "encrypted": False,
+            "table_count": 3,
+            "summary": {"tables": 3},
+            "message": "ok",
+        }
+
+    with patch("app.services.job_runner.restore_service.dry_run_restore", side_effect=_fake_dry_run):
+        res_verify = job_runner.execute_scheduled_verify(profile_id)
+        assert res_verify is not None
+        assert res_verify["passed"] is True
+        assert seen_backup_ids == [new_id]
+
+    # Audit log should include profile.create and backup.scheduled_verify
+    audit = client.get("/api/audit?limit=25", headers=headers)
+    assert audit.status_code == 200
+    actions = {item["action"] for item in audit.json()["items"]}
+    assert "profile.create" in actions
+    assert "backup.scheduled_verify" in actions
+
+    # Resource filter works
+    filtered = client.get("/api/audit?resource_type=backup", headers=headers)
+    assert filtered.status_code == 200
+    assert all(item["resource_type"] == "backup" for item in filtered.json()["items"])

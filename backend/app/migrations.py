@@ -26,6 +26,30 @@ def run_migrations():
         ADD COLUMN IF NOT EXISTS auto_verify BOOLEAN DEFAULT TRUE;
         """,
         """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS verify_schedule_cron VARCHAR;
+        """,
+        """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS verify_target_host VARCHAR;
+        """,
+        """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS verify_target_port INTEGER;
+        """,
+        """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS verify_target_database VARCHAR;
+        """,
+        """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS verify_target_username VARCHAR;
+        """,
+        """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS verify_target_password_encrypted VARCHAR;
+        """,
+        """
         ALTER TABLE backups
         ADD COLUMN IF NOT EXISTS notes TEXT;
         """,
@@ -59,6 +83,8 @@ def run_migrations():
         try:
             # SQLAlchemy stores Python Enum member names (UPPERCASE) in PostgreSQL.
             conn.execute(text("ALTER TYPE databasetype ADD VALUE IF NOT EXISTS 'MONGODB';"))
+            conn.execute(text("ALTER TYPE databasetype ADD VALUE IF NOT EXISTS 'REDIS';"))
+            conn.execute(text("ALTER TYPE databasetype ADD VALUE IF NOT EXISTS 'SQLITE';"))
         except Exception as e:
             logger.warning("Enum migration skipped or failed: %s", e)
 

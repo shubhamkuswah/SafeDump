@@ -21,6 +21,12 @@ from app.services.mongo_helper import (
     parse_mongo_archive_summary,
 )
 from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
+from app.services.redis_helper import (
+    count_redis_keys,
+    parse_redis_snapshot_summary,
+    restore_redis_database,
+)
+from app.services.sqlite_helper import inspect_sqlite_backup, restore_sqlite_database
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +220,17 @@ class RestoreService:
                     target_username,
                     target_password,
                 )
+            elif profile.database_type == DatabaseType.REDIS:
+                restore_redis_database(
+                    active_file,
+                    target_host,
+                    target_port or 6379,
+                    target_database,
+                    username=target_username or "",
+                    password=target_password or "",
+                )
+            elif profile.database_type == DatabaseType.SQLITE:
+                restore_sqlite_database(active_file, target_database)
             else:
                 raise ValueError(f"Unsupported database type: {profile.database_type}")
         finally:
@@ -238,13 +255,22 @@ class RestoreService:
 
         # Safety guardrail: never dry-run restore directly onto the source database.
         if target:
-            same_host = target["target_host"].strip().lower() == profile.host.strip().lower()
-            same_port = int(target["target_port"]) == int(profile.port)
-            same_db = target["target_database"].strip() == profile.database_name.strip()
-            if same_host and same_port and same_db:
-                raise ValueError(
-                    "Safety check: dry-run target cannot be the same database as the source backup profile."
+            if profile.database_type == DatabaseType.SQLITE:
+                same_db = os.path.abspath(target["target_database"].strip()) == os.path.abspath(
+                    profile.database_name.strip()
                 )
+                if same_db:
+                    raise ValueError(
+                        "Safety check: dry-run target cannot be the same SQLite file as the source backup profile."
+                    )
+            else:
+                same_host = target["target_host"].strip().lower() == profile.host.strip().lower()
+                same_port = int(target["target_port"]) == int(profile.port)
+                same_db = target["target_database"].strip() == profile.database_name.strip()
+                if same_host and same_port and same_db:
+                    raise ValueError(
+                        "Safety check: dry-run target cannot be the same database as the source backup profile."
+                    )
 
         try:
             active_file, temp_files, checksum_verified = self._prepare_plain_dump(backup, unique_tag)
@@ -295,6 +321,32 @@ class RestoreService:
                         "message": f"Archive validation failed: {summary.get('error', 'invalid archive')}",
                     }
                 table_count = int(summary["collections"])
+            elif profile.database_type == DatabaseType.REDIS:
+                summary = parse_redis_snapshot_summary(active_file)
+                if not summary.get("valid"):
+                    return {
+                        "passed": False,
+                        "mode": mode,
+                        "checksum_verified": checksum_verified,
+                        "encrypted": encrypted,
+                        "table_count": None,
+                        "summary": summary,
+                        "message": f"Redis snapshot validation failed: {summary.get('error', 'invalid snapshot')}",
+                    }
+                table_count = int(summary["keys"])
+            elif profile.database_type == DatabaseType.SQLITE:
+                summary = inspect_sqlite_backup(active_file)
+                if not summary.get("valid"):
+                    return {
+                        "passed": False,
+                        "mode": mode,
+                        "checksum_verified": checksum_verified,
+                        "encrypted": encrypted,
+                        "table_count": None,
+                        "summary": summary,
+                        "message": f"SQLite integrity check failed: {summary.get('error', 'corrupted database')}",
+                    }
+                table_count = int(summary["tables"])
             else:
                 raise ValueError(f"Unsupported database type: {profile.database_type}")
 
@@ -326,6 +378,26 @@ class RestoreService:
                         target["target_username"],
                         target["target_password"],
                     )
+                elif profile.database_type == DatabaseType.REDIS:
+                    restore_redis_database(
+                        active_file,
+                        target["target_host"],
+                        target["target_port"] or 6379,
+                        target["target_database"],
+                        username=target["target_username"] or "",
+                        password=target["target_password"] or "",
+                    )
+                    live_tables = count_redis_keys(
+                        target["target_host"],
+                        target["target_port"] or 6379,
+                        target["target_database"],
+                        username=target["target_username"] or "",
+                        password=target["target_password"] or "",
+                    )
+                elif profile.database_type == DatabaseType.SQLITE:
+                    restore_sqlite_database(active_file, target["target_database"])
+                    live_summary = inspect_sqlite_backup(target["target_database"])
+                    live_tables = int(live_summary.get("tables", 0))
                 else:
                     self._restore_mysql(
                         active_file,

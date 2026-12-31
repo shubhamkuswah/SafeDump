@@ -18,6 +18,8 @@ from app.services.alert_service import alert_service
 from app.services.encryption_service import encrypt_file
 from app.services.mongo_helper import detect_mongo_auth_source, mongo_password_config
 from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
+from app.services.redis_helper import dump_redis_database
+from app.services.sqlite_helper import backup_sqlite_database
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +143,10 @@ class BackupService:
             ext = "dump"
         elif profile.database_type == DatabaseType.MONGODB:
             ext = "archive"
+        elif profile.database_type == DatabaseType.REDIS:
+            ext = "redis.json"
+        elif profile.database_type == DatabaseType.SQLITE:
+            ext = "sqlite"
         else:
             ext = "sql"
         raw_file = f"{temp_dir}/backup_{backup_id}_{timestamp}.{ext}"
@@ -154,6 +160,10 @@ class BackupService:
                 self._backup_mysql(profile, raw_file)
             elif profile.database_type == DatabaseType.MONGODB:
                 self._backup_mongodb(profile, raw_file)
+            elif profile.database_type == DatabaseType.REDIS:
+                self._backup_redis(profile, raw_file)
+            elif profile.database_type == DatabaseType.SQLITE:
+                backup_sqlite_database(profile.database_name, raw_file)
             else:
                 raise ValueError(f"Unsupported database type: {profile.database_type}")
 
@@ -302,6 +312,19 @@ class BackupService:
 
         if result.returncode != 0:
             raise RuntimeError(f"mongodump failed: {result.stderr.strip()}")
+
+    def _backup_redis(self, profile: BackupProfile, output_file: str) -> None:
+        """Backup Redis database as a portable DUMP/PTTL JSON snapshot over RESP2."""
+        password = decrypt_password(profile.encrypted_password) if profile.encrypted_password else ""
+        key_count = dump_redis_database(
+            host=profile.host,
+            port=profile.port or 6379,
+            database_name=profile.database_name,
+            output_file=output_file,
+            username=profile.username or "",
+            password=password or "",
+        )
+        logger.info("Redis backup completed for profile %d (%d key(s))", profile.id, key_count)
 
     def create_backup_sync(self, db, backup: Backup, profile: BackupProfile) -> None:
         """Synchronous backup creation for the scheduler (updates backup record directly)."""

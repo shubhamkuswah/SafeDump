@@ -16,6 +16,8 @@ class DatabaseType(str, enum.Enum):
     MYSQL = "mysql"
     MARIADB = "mariadb"
     MONGODB = "mongodb"
+    REDIS = "redis"
+    SQLITE = "sqlite"
 
 
 class BackupStatus(str, enum.Enum):
@@ -62,6 +64,11 @@ class User(Base):
         uselist=False,
         cascade="all, delete-orphan",
     )
+    audit_logs = relationship(
+        "AuditLog",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 
 class UserAlertSettings(Base):
@@ -98,6 +105,12 @@ class BackupProfile(Base):
     compression = Column(Boolean, default=True)
     encryption = Column(Boolean, default=False)
     auto_verify = Column(Boolean, default=True)
+    verify_schedule_cron = Column(String, nullable=True)  # Optional separate dry-run cron
+    verify_target_host = Column(String, nullable=True)
+    verify_target_port = Column(Integer, nullable=True)
+    verify_target_database = Column(String, nullable=True)
+    verify_target_username = Column(String, nullable=True)
+    verify_target_password_encrypted = Column(String, nullable=True)
     is_paused = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=_utcnow)
     updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
@@ -155,3 +168,19 @@ class Restore(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow)
 
     backup = relationship("Backup", back_populates="restores")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    username = Column(String(64), nullable=False)
+    action = Column(String(64), nullable=False, index=True)
+    resource_type = Column(String(32), nullable=False, index=True)
+    resource_id = Column(Integer, nullable=True)
+    summary = Column(String(500), nullable=False)
+    details = Column(Text, nullable=True)  # Sanitized JSON metadata
+    created_at = Column(DateTime(timezone=True), default=_utcnow, index=True)
+
+    user = relationship("User", back_populates="audit_logs")
