@@ -75,14 +75,35 @@ def execute_backup_job(backup_id: int) -> None:
                 backup.started_at = datetime.now(timezone.utc)
                 db.commit()
 
-            s3_path, file_size, checksum = backup_service.create_backup(profile, backup_id)
+            meta = backup_service.create_backup_with_metadata(profile, backup_id, db=db)
 
             backup.status = BackupStatus.COMPLETED
-            backup.file_path = s3_path
-            backup.file_size = file_size
-            backup.checksum = checksum
+            backup.file_path = meta["file_path"]
+            backup.file_size = meta["file_size"]
+            backup.checksum = meta["checksum"]
+            backup.storage_destination_id = meta["storage_destination_id"]
+            backup.replica_destination_id = meta["replica_destination_id"]
+            backup.replica_file_path = meta["replica_file_path"]
+            backup.replica_status = meta["replica_status"]
+            backup.replica_error = meta["replica_error"]
+            backup.object_lock_until = meta["object_lock_until"]
+            backup.object_lock_mode = meta["object_lock_mode"]
             backup.completed_at = datetime.now(timezone.utc)
             db.commit()
+
+            if meta["replica_status"] == "failed":
+                alert_service.send_user_alert(
+                    db=db,
+                    user_id=profile.user_id,
+                    event_kind="backup_failure",
+                    title="Off-Site Replication Failed",
+                    message=f"Primary backup #{backup_id} succeeded, but secondary mirror failed for '{profile.name}'.",
+                    details={
+                        "Profile": profile.name,
+                        "Backup ID": str(backup_id),
+                        "Error": str(meta["replica_error"] or "")[:400],
+                    },
+                )
 
             if getattr(profile, "auto_verify", True):
                 restore_service.run_auto_verify(db, backup, profile)
@@ -164,6 +185,7 @@ def execute_restore_job(restore_id: int) -> None:
                 target_username=restore.target_username,
                 target_password=target_password,
                 restore_id=restore.id,
+                db=db,
             )
 
             restore.status = RestoreStatus.COMPLETED
@@ -275,7 +297,7 @@ def execute_scheduled_verify(profile_id: int) -> Optional[dict]:
 
         now = datetime.now(timezone.utc)
         try:
-            result = restore_service.dry_run_restore(backup, profile, target=target)
+            result = restore_service.dry_run_restore(backup, profile, target=target, db=db)
             backup.dry_run_status = "passed" if result["passed"] else "failed"
             backup.dry_run_at = now
             backup.dry_run_details = json.dumps(result["summary"])

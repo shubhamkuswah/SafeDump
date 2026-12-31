@@ -89,7 +89,7 @@ async def prometheus_metrics(request: Request, db: Session = Depends(get_db)):
     lines: list[str] = [
         "# HELP safedump_build_info SafeDump build metadata.",
         "# TYPE safedump_build_info gauge",
-        f'safedump_build_info{_labels(version="0.8.0")} 1',
+        f'safedump_build_info{_labels(version="0.9.0")} 1',
     ]
 
     # Backups by status
@@ -128,6 +128,11 @@ async def prometheus_metrics(request: Request, db: Session = Depends(get_db)):
     lines.append("# HELP safedump_storage_bytes_total Total size of completed backups in object storage.")
     lines.append("# TYPE safedump_storage_bytes_total gauge")
     lines.append(f"safedump_storage_bytes_total {int(total_bytes)}")
+
+    failed_replicas = db.query(func.count(Backup.id)).filter(Backup.replica_status == "failed").scalar() or 0
+    lines.append("# HELP safedump_backup_replicas_failed Backups whose secondary off-site mirror failed.")
+    lines.append("# TYPE safedump_backup_replicas_failed gauge")
+    lines.append(f"safedump_backup_replicas_failed {int(failed_replicas)}")
 
     # Profile counts + per-profile freshness metrics
     profiles = db.query(BackupProfile).order_by(BackupProfile.id.asc()).all()

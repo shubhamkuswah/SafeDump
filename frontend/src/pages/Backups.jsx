@@ -347,8 +347,8 @@ function Backups() {
       if (detailBackup?.id === deleteTarget.id) setDetailBackup(null);
       setDeleteTarget(null);
       loadData();
-    } catch {
-      toast.error('Failed to delete backup');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to delete backup');
     } finally {
       setDeleting(false);
     }
@@ -522,6 +522,20 @@ function Backups() {
                             <span className="badge badge-info">
                               <Lock size={11} aria-hidden="true" />
                               AES-256
+                            </span>
+                          )}
+                          {backup.object_lock_until && new Date(backup.object_lock_until) > new Date() && (
+                            <span className="badge badge-warning" title={`Immutable until ${formatDateTime(backup.object_lock_until)}`}>
+                              <ShieldCheck size={11} aria-hidden="true" />
+                              Locked
+                            </span>
+                          )}
+                          {backup.replica_status === 'completed' && (
+                            <span className="badge badge-success">3-2-1</span>
+                          )}
+                          {backup.replica_status === 'failed' && (
+                            <span className="badge badge-danger" title={backup.replica_error || 'Mirror failed'}>
+                              Mirror failed
                             </span>
                           )}
                           {backup.dry_run_status === 'passed' ? (

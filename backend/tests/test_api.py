@@ -315,8 +315,19 @@ def test_worker_job_runner_claims_and_executes_jobs(client: TestClient, monkeypa
     backup_id = backup.id
     db.close()
 
-    with patch("app.services.job_runner.backup_service.create_backup") as mock_create:
-        mock_create.return_value = ("backups/1/job.dump.gz", 2048, "b" * 64)
+    with patch("app.services.job_runner.backup_service.create_backup_with_metadata") as mock_create:
+        mock_create.return_value = {
+            "file_path": "backups/1/job.dump.gz",
+            "file_size": 2048,
+            "checksum": "b" * 64,
+            "storage_destination_id": None,
+            "replica_destination_id": None,
+            "replica_file_path": None,
+            "replica_status": None,
+            "replica_error": None,
+            "object_lock_until": None,
+            "object_lock_mode": None,
+        }
         assert job_runner.process_one_pending_job() is True
 
     db = TestingSessionLocal()
@@ -428,7 +439,7 @@ def test_audit_log_retention_preview_and_scheduled_verify(client: TestClient, mo
     # Scheduled verify runs against the latest completed backup (new_b)
     seen_backup_ids = []
 
-    def _fake_dry_run(bkp, _prof, target=None):
+    def _fake_dry_run(bkp, _prof, target=None, db=None):
         seen_backup_ids.append(bkp.id)
         return {
             "passed": True,
@@ -514,7 +525,7 @@ def test_api_tokens_metrics_manual_cleanup_and_audit_export(client: TestClient, 
     assert client.get("/metrics").status_code == 401
     m_res = client.get("/metrics", headers={"Authorization": "Bearer prom-secret-xyz"})
     assert m_res.status_code == 200
-    assert 'safedump_build_info{version="0.8.0"} 1' in m_res.text
+    assert 'safedump_build_info{version="0.9.0"} 1' in m_res.text
     assert "safedump_worker_queue_jobs" in m_res.text
     assert client.get("/metrics", headers=tok_headers).status_code == 200
 
@@ -535,7 +546,7 @@ def test_api_tokens_metrics_manual_cleanup_and_audit_export(client: TestClient, 
     db.commit()
     db.close()
 
-    with patch("app.routers.backups.backup_service.storage.delete_file") as mock_del:
+    with patch("app.services.backup_service.storage_service.delete_file") as mock_del:
         clean_res = client.post("/api/backups/retention-cleanup", headers=headers)
         assert clean_res.status_code == 200
         assert clean_res.json()["deleted_count"] == 1
@@ -553,3 +564,121 @@ def test_api_tokens_metrics_manual_cleanup_and_audit_export(client: TestClient, 
     assert json_res.status_code == 200
     exported_actions = {row["action"] for row in json_res.json()}
     assert {"retention.cleanup", "token.create", "token.revoke"}.issubset(exported_actions)
+
+
+def test_destinations_object_lock_and_key_rotation(client: TestClient, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    k1 = Fernet.generate_key().decode("utf-8")
+    k2 = Fernet.generate_key().decode("utf-8")
+    monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEYS", f"k1:{k1}")
+
+    headers = _auth_headers(client)
+
+    # Create primary & secondary (with Object Lock) destinations
+    d1 = client.post(
+        "/api/destinations",
+        headers=headers,
+        json={
+            "name": "Local MinIO",
+            "provider": "minio",
+            "endpoint": "minio:9000",
+            "bucket": "primary-bucket",
+            "use_ssl": False,
+            "access_key": "AKIA12345678",
+            "secret_key": "super-secret-one",
+        },
+    )
+    assert d1.status_code == 201
+    assert "super-secret-one" not in d1.text
+    d1_id = d1.json()["id"]
+
+    d2 = client.post(
+        "/api/destinations",
+        headers=headers,
+        json={
+            "name": "Off-site R2 Locked",
+            "provider": "r2",
+            "endpoint": "acct.r2.cloudflarestorage.com",
+            "bucket": "immutable-backups",
+            "use_ssl": True,
+            "access_key": "R2KEY999999",
+            "secret_key": "super-secret-two",
+            "object_lock_enabled": True,
+            "object_lock_mode": "COMPLIANCE",
+            "object_lock_days": 30,
+        },
+    )
+    assert d2.status_code == 201
+    d2_id = d2.json()["id"]
+
+    # Create profile wired for 3-2-1 replication
+    prof_res = client.post(
+        "/api/profiles",
+        headers=headers,
+        json={
+            "name": "3-2-1 PG",
+            "database_type": "postgresql",
+            "host": "db.internal",
+            "port": 5432,
+            "database_name": "appdb",
+            "username": "postgres",
+            "password": "pg-secret-password",
+            "retention_days": 7,
+            "primary_destination_id": d1_id,
+            "secondary_destination_id": d2_id,
+        },
+    )
+    assert prof_res.status_code == 201
+    profile_id = prof_res.json()["id"]
+
+    # Seed an OLD backup that is protected by S3 Object Lock
+    db = TestingSessionLocal()
+    locked_b = Backup(
+        profile_id=profile_id,
+        status=BackupStatus.COMPLETED,
+        file_path="backups/1/locked.dump.gz.enc",
+        file_size=4096,
+        storage_destination_id=d1_id,
+        replica_destination_id=d2_id,
+        replica_status="completed",
+        object_lock_mode="COMPLIANCE",
+        object_lock_until=datetime.now(timezone.utc) + timedelta(days=20),
+        created_at=datetime.now(timezone.utc) - timedelta(days=30),
+    )
+    db.add(locked_b)
+    db.commit()
+    locked_id = locked_b.id
+    db.close()
+
+    # Retention preview skips Object-Locked backups
+    prev = client.get("/api/backups/retention-preview", headers=headers)
+    assert prev.status_code == 200
+    assert prev.json()["total_backups"] == 0
+
+    # Manual delete on locked backup or its profile returns 409 Conflict
+    assert client.delete(f"/api/backups/{locked_id}", headers=headers).status_code == 409
+    assert client.delete(f"/api/profiles/{profile_id}", headers=headers).status_code == 409
+
+    # Rotate key to k2, keeping k1 readable, and re-encrypt all credentials via API
+    monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEYS", f"k2:{k2},k1:{k1}")
+    kstatus = client.get("/api/security/keyring", headers=headers)
+    assert kstatus.status_code == 200
+    assert kstatus.json()["active_key_id"] == "k2"
+    assert kstatus.json()["rotation_enabled"] is True
+
+    reenc = client.post("/api/security/reencrypt-credentials", headers=headers)
+    assert reenc.status_code == 200
+    assert reenc.json()["reencrypted_count"] >= 5  # profile pwd + 2 destinations * (ak+sk)
+
+    # Second run is a no-op
+    reenc2 = client.post("/api/security/reencrypt-credentials", headers=headers)
+    assert reenc2.status_code == 200
+    assert reenc2.json()["reencrypted_count"] == 0
+
+    # Verify rotated credentials decrypt cleanly with ONLY k2
+    monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEYS", f"k2:{k2}")
+    monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEY", "")
+    listed = client.get("/api/destinations", headers=headers)
+    assert listed.status_code == 200
+    assert listed.json()[0]["access_key_preview"].startswith("AKIA")

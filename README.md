@@ -1,6 +1,6 @@
 # SafeDump
 
-**Automated, verified database backups with straightforward restores — open-source and self-hosted.**
+**Automated, verified, encrypted 3-2-1 database backups with straightforward restores — open-source and self-hosted.**
 
 [![CI](https://github.com/shubhamkuswah/SafeDump/actions/workflows/ci.yml/badge.svg)](https://github.com/shubhamkuswah/SafeDump/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -39,7 +39,9 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 - **Observability & dead-man's switch:** Zero-dependency Prometheus `/metrics` endpoint (with optional `METRICS_TOKEN` auth and ready-to-import [grafana-dashboard.json](docs/grafana-dashboard.json)) plus encrypted per-profile **Healthchecks.io / Uptime Kuma** push heartbeat URLs
 - **Scoped API tokens:** Generate revocable `sfd_…` bearer tokens in **Settings** (SHA-256 hashed at rest, shown once, least-privilege scopes like `backups:write` and `metrics:read`) for CI/CD pre-deploy backups
 - **Audit log & retention controls:** Persistent `/audit` timeline with **CSV/JSON export**, plus a **Retention Preview** modal with one-click **Run cleanup now**
-- **Alembic migrations:** Versioned database migrations (`0001`–`0006`) alongside zero-friction startup bootstrap
+- **Multi-destination 3-2-1 storage & S3 Object Lock:** Configure AWS S3, Cloudflare R2, Backblaze B2, or MinIO buckets in **Settings** (Fernet-encrypted creds, masked previews, connection test), assign primary + secondary off-site mirrors per profile, and enable **immutable S3 Object Lock** (`GOVERNANCE` / `COMPLIANCE`) — locked backups cannot be deleted early by users or retention cleanup
+- **Zero-downtime encryption key rotation (`SFDENC02`):** Configure `ENCRYPTION_KEYS="k2:<new>,k1:<old>"` to read legacy `SFDENC01` / `k1` archives while encrypting new backups with `SFDENC02` / `k2`, plus one-click **Re-encrypt credentials** in **Settings**
+- **Alembic migrations:** Versioned database migrations (`0001`–`0007`) alongside zero-friction startup bootstrap
 - **S3-compatible storage:** Local MinIO via `cgr.dev/chainguard/minio` (default Docker profile) or AWS S3 / S3-compatible providers
 - **Streaming dump-level encryption:** Optional per-profile **AES-256-GCM** chunked authenticated encryption (`SFDENC01`, HKDF-SHA256 per-file keys, constant ~64 KiB RAM overhead, on-the-fly decrypted downloads with `?raw=true` option)
 - **Dry-run / test-restore verification:** One-click structural archive validation, plus optional live scratch-DB test restore with table/collection count checks and safety guardrails
@@ -51,8 +53,7 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 - **Dedicated background worker & multi-worker scaling:** `safedump-worker` runs cron scheduling (single leader via PostgreSQL advisory lock), daily retention cleanup, and queued backup/restore execution (`SELECT ... FOR UPDATE SKIP LOCKED`), allowing `safedump-api` to scale safely to multiple workers (`--workers 2` in prod) with no Redis/Celery required
 
 ### Roadmap
-- Ephemeral Docker container auto-provisioning for zero-config live test restores
-- S3 object-lock / immutable backup retention policies
+- Ephemeral Docker container auto-provisioning for zero-config live test restores (opt-in sidecar)
 
 ---
 

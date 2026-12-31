@@ -4,6 +4,13 @@ All notable changes to SafeDump will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.0] - 2026-12-31
+
+### Added
+- **Multi-destination 3-2-1 storage (`storage_destinations`):** Added encrypted per-user S3-compatible destination management (`GET/POST/PUT/DELETE /api/destinations`, `POST /api/destinations/{id}/test`) supporting AWS S3, Cloudflare R2, Backblaze B2, MinIO, and custom endpoints (Alembic revision `0007_v090_features`). Profiles can choose a primary destination and optional secondary off-site mirror; `safedump-worker` mirrors backups automatically and alerts if secondary replication fails (also exposed as `safedump_backup_replicas_failed` in `/metrics`).
+- **S3 Object Lock / immutable backups:** Destinations support optional `GOVERNANCE` / `COMPLIANCE` retention locks (`object_lock_days`). Backups store `object_lock_until` and `object_lock_mode`, show a **Locked** badge in the UI, are skipped automatically by retention preview & cleanup, and return `409 Conflict` on early backup/profile deletion attempts.
+- **Zero-downtime encryption key rotation (`SFDENC02` keyring):** Added `backend/app/services/keyring.py` and `ENCRYPTION_KEYS="k2:<new>,k1:<old>"` support across both Fernet credentials (`enc2:<kid>:…`) and streaming AES-256-GCM archives (`SFDENC02`), remaining 100% backward compatible with `SFDENC01`, `enc:`, and legacy Base64 rows. Added `GET /api/security/keyring`, `POST /api/security/reencrypt-credentials`, and an **Encryption Keyring** panel in **Settings**.
+
 ## [0.8.0] - 2026-12-31
 
 ### Added

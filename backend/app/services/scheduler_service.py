@@ -7,7 +7,7 @@ from apscheduler.triggers.cron import CronTrigger
 from app.database import SessionLocal
 from app.models import Backup, BackupProfile, BackupStatus
 from app.services.audit_service import log_audit
-from app.services.backup_service import storage_service
+from app.services.backup_service import get_storage_for_destination
 from app.services.retention_service import get_retention_candidates
 
 logger = logging.getLogger(__name__)
@@ -174,7 +174,9 @@ class SchedulerService:
                         continue
                     try:
                         if backup.file_path:
-                            storage_service.delete_file(backup.file_path)
+                            get_storage_for_destination(db, backup.storage_destination_id).delete_file(backup.file_path)
+                        if backup.replica_file_path and backup.replica_destination_id:
+                            get_storage_for_destination(db, backup.replica_destination_id).delete_file(backup.replica_file_path)
                         prof_bytes += int(backup.file_size or 0)
                         db.delete(backup)
                         deleted_count += 1

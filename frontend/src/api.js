@@ -111,4 +111,13 @@ export const getApiTokens = () => api.get('/api/tokens');
 export const createApiToken = (data) => api.post('/api/tokens', data);
 export const revokeApiToken = (id) => api.delete(`/api/tokens/${id}`);
 
+// Storage Destinations & Encryption Keyring
+export const getDestinations = () => api.get('/api/destinations');
+export const createDestination = (data) => api.post('/api/destinations', data);
+export const updateDestination = (id, data) => api.put(`/api/destinations/${id}`, data);
+export const deleteDestination = (id) => api.delete(`/api/destinations/${id}`);
+export const testDestination = (id) => api.post(`/api/destinations/${id}/test`);
+export const getKeyringStatus = () => api.get('/api/security/keyring');
+export const reencryptCredentials = () => api.post('/api/security/reencrypt-credentials');
+
 export default api;

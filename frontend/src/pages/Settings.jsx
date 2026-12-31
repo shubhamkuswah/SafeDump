@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from 'react-toastify';
-import { Bell, Mail, Webhook, Send, Save, Trash2, Loader2, CheckCircle2, AlertCircle, KeyRound, Copy, Check, Plus } from 'lucide-react';
+import { Bell, Mail, Webhook, Send, Save, Trash2, Loader2, CheckCircle2, AlertCircle, KeyRound, Copy, Check, Plus, HardDrive, PlugZap, RefreshCw, Shield } from 'lucide-react';
 import {
   getAlertSettings,
   updateAlertSettings,
@@ -8,6 +8,12 @@ import {
   getApiTokens,
   createApiToken,
   revokeApiToken,
+  getDestinations,
+  createDestination,
+  deleteDestination,
+  testDestination,
+  getKeyringStatus,
+  reencryptCredentials,
 } from '../api';
 import { formatRelativeTime } from '../utils';
 
@@ -33,6 +39,24 @@ function Settings() {
   const [creatingToken, setCreatingToken] = useState(false);
   const [createdToken, setCreatedToken] = useState(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [destinations, setDestinations] = useState([]);
+  const [destForm, setDestForm] = useState({
+    name: '',
+    provider: 's3',
+    endpoint: '',
+    bucket: '',
+    region: '',
+    use_ssl: true,
+    access_key: '',
+    secret_key: '',
+    object_lock_enabled: false,
+    object_lock_mode: 'GOVERNANCE',
+    object_lock_days: 7,
+  });
+  const [savingDest, setSavingDest] = useState(false);
+  const [testingDestId, setTestingDestId] = useState(null);
+  const [keyring, setKeyring] = useState(null);
+  const [reencrypting, setReencrypting] = useState(false);
   const [meta, setMeta] = useState({
     webhook_configured: false,
     webhook_url_preview: null,
@@ -74,9 +98,16 @@ function Settings() {
   useEffect(() => {
     (async () => {
       try {
-        const [alertRes, tokRes] = await Promise.all([getAlertSettings(), getApiTokens()]);
+        const [alertRes, tokRes, destRes, keyRes] = await Promise.all([
+          getAlertSettings(),
+          getApiTokens(),
+          getDestinations(),
+          getKeyringStatus(),
+        ]);
         applyResponse(alertRes.data);
         setTokens(tokRes.data || []);
+        setDestinations(destRes.data || []);
+        setKeyring(keyRes.data || null);
       } catch {
         toast.error('Failed to load settings');
       } finally {
@@ -84,6 +115,72 @@ function Settings() {
       }
     })();
   }, []);
+
+  const handleCreateDestination = async (e) => {
+    e.preventDefault();
+    setSavingDest(true);
+    try {
+      await createDestination({
+        ...destForm,
+        object_lock_days: Number(destForm.object_lock_days || 0),
+      });
+      const res = await getDestinations();
+      setDestinations(res.data || []);
+      setDestForm({
+        name: '',
+        provider: 's3',
+        endpoint: '',
+        bucket: '',
+        region: '',
+        use_ssl: true,
+        access_key: '',
+        secret_key: '',
+        object_lock_enabled: false,
+        object_lock_mode: 'GOVERNANCE',
+        object_lock_days: 7,
+      });
+      toast.success('Storage destination added');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to add destination');
+    } finally {
+      setSavingDest(false);
+    }
+  };
+
+  const handleTestDestination = async (dest) => {
+    setTestingDestId(dest.id);
+    try {
+      const res = await testDestination(dest.id);
+      if (res.data.success) toast.success(res.data.message);
+      else toast.error(res.data.message);
+    } catch {
+      toast.error('Destination connection test failed');
+    } finally {
+      setTestingDestId(null);
+    }
+  };
+
+  const handleDeleteDestination = async (dest) => {
+    try {
+      await deleteDestination(dest.id);
+      setDestinations((prev) => prev.filter((d) => d.id !== dest.id));
+      toast.info(`Removed destination "${dest.name}"`);
+    } catch {
+      toast.error('Failed to delete destination');
+    }
+  };
+
+  const handleReencrypt = async () => {
+    setReencrypting(true);
+    try {
+      const res = await reencryptCredentials();
+      toast.success(res.data.message);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to re-encrypt credentials');
+    } finally {
+      setReencrypting(false);
+    }
+  };
 
   const toggleScope = (scope) => {
     setTokenScopes((prev) =>
@@ -587,6 +684,249 @@ function Settings() {
           )}
         </div>
       </div>
+
+      {/* Storage Destinations (3-2-1 + Object Lock) */}
+      <div className="panel" style={{ marginTop: 18 }}>
+        <div className="panel-header">
+          <div className="panel-title">
+            <HardDrive size={15} aria-hidden="true" />
+            Storage Destinations (3-2-1 &amp; Object Lock)
+          </div>
+        </div>
+        <div className="panel-padded">
+          <p className="field-hint" style={{ marginBottom: 14 }}>
+            Add AWS S3, Cloudflare R2, Backblaze B2, or MinIO buckets to assign per-profile primary storage or off-site 3-2-1 mirrors with optional immutable S3 Object Lock.
+          </p>
+
+          <form onSubmit={handleCreateDestination} style={{ marginBottom: 16 }}>
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label" htmlFor="dst-name">Name</label>
+                <input
+                  id="dst-name"
+                  className="input"
+                  placeholder="Off-site Cloudflare R2"
+                  value={destForm.name}
+                  onChange={(e) => setDestForm({ ...destForm, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="dst-provider">Provider</label>
+                <select
+                  id="dst-provider"
+                  className="select"
+                  value={destForm.provider}
+                  onChange={(e) => setDestForm({ ...destForm, provider: e.target.value })}
+                >
+                  <option value="s3">AWS S3</option>
+                  <option value="r2">Cloudflare R2</option>
+                  <option value="b2">Backblaze B2</option>
+                  <option value="minio">MinIO</option>
+                  <option value="custom">Custom S3-compatible</option>
+                </select>
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label" htmlFor="dst-endpoint">Endpoint</label>
+                <input
+                  id="dst-endpoint"
+                  className="input mono"
+                  placeholder="s3.amazonaws.com"
+                  value={destForm.endpoint}
+                  onChange={(e) => setDestForm({ ...destForm, endpoint: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="dst-bucket">Bucket</label>
+                <input
+                  id="dst-bucket"
+                  className="input mono"
+                  placeholder="my-safedump-backups"
+                  value={destForm.bucket}
+                  onChange={(e) => setDestForm({ ...destForm, bucket: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label" htmlFor="dst-ak">Access Key</label>
+                <input
+                  id="dst-ak"
+                  className="input mono"
+                  value={destForm.access_key}
+                  onChange={(e) => setDestForm({ ...destForm, access_key: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="dst-sk">Secret Key</label>
+                <input
+                  id="dst-sk"
+                  type="password"
+                  className="input"
+                  value={destForm.secret_key}
+                  onChange={(e) => setDestForm({ ...destForm, secret_key: e.target.value })}
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+            </div>
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="field-label" htmlFor="dst-region">Region (optional)</label>
+                <input
+                  id="dst-region"
+                  className="input mono"
+                  placeholder="us-east-1"
+                  value={destForm.region}
+                  onChange={(e) => setDestForm({ ...destForm, region: e.target.value })}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16, paddingTop: 18 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={destForm.use_ssl}
+                    onChange={(e) => setDestForm({ ...destForm, use_ssl: e.target.checked })}
+                  />
+                  Use TLS (HTTPS)
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={destForm.object_lock_enabled}
+                    onChange={(e) => setDestForm({ ...destForm, object_lock_enabled: e.target.checked })}
+                  />
+                  Enable Object Lock
+                </label>
+              </div>
+            </div>
+            {destForm.object_lock_enabled && (
+              <div className="form-grid-2">
+                <div className="field">
+                  <label className="field-label" htmlFor="dst-lmode">Lock Mode</label>
+                  <select
+                    id="dst-lmode"
+                    className="select"
+                    value={destForm.object_lock_mode}
+                    onChange={(e) => setDestForm({ ...destForm, object_lock_mode: e.target.value })}
+                  >
+                    <option value="GOVERNANCE">GOVERNANCE</option>
+                    <option value="COMPLIANCE">COMPLIANCE</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label" htmlFor="dst-ldays">Lock Days</label>
+                  <input
+                    id="dst-ldays"
+                    type="number"
+                    min={1}
+                    max={3650}
+                    className="input mono"
+                    value={destForm.object_lock_days}
+                    onChange={(e) => setDestForm({ ...destForm, object_lock_days: e.target.value })}
+                  />
+                </div>
+              </div>
+            )}
+            <button type="submit" className="btn btn-primary btn-sm" disabled={savingDest}>
+              {savingDest ? <Loader2 size={13} className="spinner" /> : <Plus size={13} />}
+              Add destination
+            </button>
+          </form>
+
+          {destinations.length > 0 && (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Endpoint / Bucket</th>
+                    <th>Access Key</th>
+                    <th>Object Lock</th>
+                    <th className="align-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {destinations.map((d) => (
+                    <tr key={d.id}>
+                      <td style={{ fontWeight: 500 }}>{d.name}</td>
+                      <td className="mono" style={{ fontSize: 12 }}>
+                        {d.endpoint}/{d.bucket}
+                      </td>
+                      <td className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        {d.access_key_preview}
+                      </td>
+                      <td>
+                        {d.object_lock_enabled ? (
+                          <span className="badge badge-warning">
+                            <Shield size={11} /> {d.object_lock_mode} · {d.object_lock_days}d
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>Off</span>
+                        )}
+                      </td>
+                      <td className="align-right" style={{ whiteSpace: 'nowrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ marginRight: 6 }}
+                          disabled={testingDestId === d.id}
+                          onClick={() => handleTestDestination(d)}
+                        >
+                          {testingDestId === d.id ? <Loader2 size={12} className="spinner" /> : <PlugZap size={12} />}
+                          Test
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ color: 'var(--danger-text)' }}
+                          onClick={() => handleDeleteDestination(d)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Encryption Keyring */}
+      {keyring && (
+        <div className="panel" style={{ marginTop: 18 }}>
+          <div className="panel-header">
+            <div className="panel-title">
+              <Shield size={15} aria-hidden="true" />
+              Encryption Keyring
+            </div>
+          </div>
+          <div className="panel-padded" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 500, marginBottom: 4 }}>
+                Active key: <code className="mono">{keyring.active_key_id}</code>{' '}
+                <span className={`badge ${keyring.rotation_enabled ? 'badge-success' : 'badge-info'}`} style={{ marginLeft: 6 }}>
+                  {keyring.rotation_enabled ? 'SFDENC02 rotation active' : 'Single key mode'}
+                </span>
+              </div>
+              <div className="field-hint">
+                Loaded key IDs: <span className="mono">{keyring.key_ids.join(', ')}</span>. Set <span className="mono">ENCRYPTION_KEYS=&quot;k2:new,k1:old&quot;</span> to rotate keys with zero downtime.
+              </div>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={reencrypting} onClick={handleReencrypt}>
+              {reencrypting ? <Loader2 size={13} className="spinner" /> : <RefreshCw size={13} />}
+              Re-encrypt credentials
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

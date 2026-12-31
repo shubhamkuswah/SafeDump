@@ -54,6 +54,42 @@ def run_migrations():
         ADD COLUMN IF NOT EXISTS heartbeat_url_encrypted VARCHAR;
         """,
         """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS primary_destination_id INTEGER REFERENCES storage_destinations(id) ON DELETE SET NULL;
+        """,
+        """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS secondary_destination_id INTEGER REFERENCES storage_destinations(id) ON DELETE SET NULL;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS storage_destination_id INTEGER REFERENCES storage_destinations(id) ON DELETE SET NULL;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS replica_destination_id INTEGER REFERENCES storage_destinations(id) ON DELETE SET NULL;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS replica_file_path VARCHAR;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS replica_status VARCHAR(24);
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS replica_error TEXT;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS object_lock_until TIMESTAMPTZ;
+        """,
+        """
+        ALTER TABLE backups
+        ADD COLUMN IF NOT EXISTS object_lock_mode VARCHAR(16);
+        """,
+        """
         ALTER TABLE backups
         ADD COLUMN IF NOT EXISTS notes TEXT;
         """,

@@ -12,7 +12,11 @@ from typing import Dict, Optional, Tuple
 from app.config import settings
 from app.models import Backup, BackupProfile, DatabaseType
 from app.services.alert_service import alert_service
-from app.services.backup_service import compute_file_sha256, storage_service
+from app.services.backup_service import (
+    compute_file_sha256,
+    get_storage_for_destination,
+    storage_service,
+)
 from app.services.encryption_service import decrypt_file
 from app.services.mongo_helper import (
     count_mongo_collections,
@@ -119,7 +123,7 @@ class RestoreService:
     def __init__(self):
         self.storage = storage_service
 
-    def _prepare_plain_dump(self, backup: Backup, tag: str) -> Tuple[str, list[str], bool]:
+    def _prepare_plain_dump(self, backup: Backup, tag: str, db=None) -> Tuple[str, list[str], bool]:
         """
         Download backup, optionally decrypt (.enc) and decompress (.gz).
         Returns (plain_dump_path, all_temp_files_to_clean, checksum_verified).
@@ -134,7 +138,8 @@ class RestoreService:
         active_file = downloaded_file
         temp_files = [downloaded_file]
 
-        self.storage.download_file(backup.file_path, downloaded_file)
+        target_storage = get_storage_for_destination(db, getattr(backup, "storage_destination_id", None))
+        target_storage.download_file(backup.file_path, downloaded_file)
 
         # Verify checksum against the exact stored artifact before decrypting/decompressing.
         checksum_verified = False
@@ -184,13 +189,14 @@ class RestoreService:
         target_username: str,
         target_password: str,
         restore_id: Optional[int] = None,
+        db=None,
     ) -> None:
         """Restore a backup to a target database."""
         unique_tag = str(restore_id) if restore_id is not None else uuid.uuid4().hex
         temp_files: list[str] = []
 
         try:
-            active_file, temp_files, _ = self._prepare_plain_dump(backup, unique_tag)
+            active_file, temp_files, _ = self._prepare_plain_dump(backup, unique_tag, db=db)
 
             if profile.database_type == DatabaseType.POSTGRESQL:
                 self._restore_postgresql(
@@ -241,6 +247,7 @@ class RestoreService:
         backup: Backup,
         profile: BackupProfile,
         target: Optional[dict] = None,
+        db=None,
     ) -> dict:
         """
         Validate that a backup can actually be decrypted, decompressed, and restored.
@@ -273,7 +280,7 @@ class RestoreService:
                     )
 
         try:
-            active_file, temp_files, checksum_verified = self._prepare_plain_dump(backup, unique_tag)
+            active_file, temp_files, checksum_verified = self._prepare_plain_dump(backup, unique_tag, db=db)
 
             if profile.database_type == DatabaseType.POSTGRESQL:
                 pg_restore_bin = select_pg_binary("pg_restore")
@@ -446,7 +453,7 @@ class RestoreService:
         """
         now = datetime.now(timezone.utc)
         try:
-            result = self.dry_run_restore(backup, profile)
+            result = self.dry_run_restore(backup, profile, db=db)
             backup.dry_run_status = "passed" if result["passed"] else "failed"
             backup.dry_run_at = now
             backup.dry_run_details = json.dumps(result["summary"])

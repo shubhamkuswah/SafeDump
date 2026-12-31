@@ -29,6 +29,7 @@ import {
   cloneProfile,
   pauseSchedule,
   resumeSchedule,
+  getDestinations,
 } from '../api';
 import ConfirmModal from '../components/ConfirmModal';
 import { dbLabel, describeCron } from '../utils';
@@ -67,6 +68,8 @@ const EMPTY_FORM = {
   clear_verify_target: false,
   heartbeat_url: '',
   clear_heartbeat: false,
+  primary_destination_id: '',
+  secondary_destination_id: '',
 };
 
 function detectScheduleType(cron) {
@@ -79,6 +82,7 @@ function detectScheduleType(cron) {
 
 function Profiles() {
   const [profiles, setProfiles] = useState([]);
+  const [destinations, setDestinations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingProfile, setEditingProfile] = useState(null);
@@ -93,8 +97,9 @@ function Profiles() {
 
   const loadProfiles = async () => {
     try {
-      const res = await getProfiles();
+      const [res, destRes] = await Promise.all([getProfiles(), getDestinations()]);
       setProfiles(res.data || []);
+      setDestinations(destRes.data || []);
     } catch {
       toast.error('Failed to load profiles');
     } finally {
@@ -148,6 +153,8 @@ function Profiles() {
       clear_verify_target: false,
       heartbeat_url: '',
       clear_heartbeat: false,
+      primary_destination_id: profile.primary_destination_id ?? '',
+      secondary_destination_id: profile.secondary_destination_id ?? '',
     });
     setConnectionResult(null);
     setDrawerOpen(true);
@@ -225,6 +232,10 @@ function Profiles() {
           formData.verify_target_port === '' || formData.verify_target_port === null
             ? null
             : Number(formData.verify_target_port),
+        primary_destination_id:
+          formData.primary_destination_id === '' ? null : Number(formData.primary_destination_id),
+        secondary_destination_id:
+          formData.secondary_destination_id === '' ? null : Number(formData.secondary_destination_id),
       };
       if (editingProfile) {
         await updateProfile(editingProfile.id, payload);
@@ -376,6 +387,9 @@ function Profiles() {
                     )}
                     {profile.heartbeat_configured && (
                       <span className="badge badge-info">Heartbeat</span>
+                    )}
+                    {profile.secondary_destination_id && (
+                      <span className="badge badge-success">3-2-1</span>
                     )}
                     {profile.is_paused && <span className="badge badge-warning">Paused</span>}
                   </div>
@@ -943,6 +957,48 @@ function Profiles() {
                     </button>
                   )}
                 </div>
+
+                {destinations.length > 0 && (
+                  <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border-subtle)' }}>
+                    <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
+                      Storage Destinations (3-2-1 Replication)
+                    </div>
+                    <div className="form-grid-2">
+                      <div className="field">
+                        <label className="field-label" htmlFor="pf-pdest">Primary storage</label>
+                        <select
+                          id="pf-pdest"
+                          className="select"
+                          value={formData.primary_destination_id}
+                          onChange={(e) => setFormData({ ...formData, primary_destination_id: e.target.value })}
+                        >
+                          <option value="">Default (.env MinIO/S3)</option>
+                          {destinations.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} ({d.bucket})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label className="field-label" htmlFor="pf-sdest">Secondary off-site mirror</label>
+                        <select
+                          id="pf-sdest"
+                          className="select"
+                          value={formData.secondary_destination_id}
+                          onChange={(e) => setFormData({ ...formData, secondary_destination_id: e.target.value })}
+                        >
+                          <option value="">None</option>
+                          {destinations.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} ({d.bucket})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="drawer-footer">

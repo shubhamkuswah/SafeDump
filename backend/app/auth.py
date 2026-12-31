@@ -16,6 +16,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import ApiToken, User
 from app.schemas import TokenData
+from app.services.keyring import parse_keyring
 
 API_TOKEN_PREFIX = "sfd_"
 ALLOWED_API_SCOPES = (
@@ -31,6 +32,7 @@ ALLOWED_API_SCOPES = (
 logger = logging.getLogger(__name__)
 
 _ENCRYPTED_PREFIX = "enc:"
+_ENCRYPTED_V2_PREFIX = "enc2:"
 _warned_derived_key = False
 _warned_legacy_base64 = False
 
@@ -39,22 +41,18 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
 def _get_fernet() -> Fernet:
-    """Return a Fernet instance configured via ENCRYPTION_KEY (or derived from SECRET_KEY in dev)."""
+    """Return the active primary Fernet instance."""
     global _warned_derived_key
 
-    if settings.ENCRYPTION_KEY:
-        key_bytes = settings.ENCRYPTION_KEY.encode("utf-8")
-        return Fernet(key_bytes)
-
-    if not _warned_derived_key:
+    primary_id, primary_key, _, rotation_enabled = parse_keyring()
+    if not rotation_enabled and primary_id == "dev" and not _warned_derived_key:
         logger.warning(
             "ENCRYPTION_KEY is not set; deriving credential encryption key from SECRET_KEY. "
             "Set a dedicated ENCRYPTION_KEY in production."
         )
         _warned_derived_key = True
 
-    derived = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode("utf-8")).digest())
-    return Fernet(derived)
+    return Fernet(primary_key.encode("utf-8"))
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -159,21 +157,50 @@ def enforce_scope(request: Request, required_scope: str) -> None:
 
 
 def encrypt_password(password: str) -> str:
-    """Encrypt a database credential using Fernet authenticated encryption."""
-    token = _get_fernet().encrypt(password.encode("utf-8")).decode("utf-8")
+    """Encrypt a credential with the active primary Fernet key (enc2:<kid>: when keyring is active)."""
+    primary_id, primary_key, _, rotation_enabled = parse_keyring()
+    token = Fernet(primary_key.encode("utf-8")).encrypt(password.encode("utf-8")).decode("utf-8")
+    if rotation_enabled:
+        return f"{_ENCRYPTED_V2_PREFIX}{primary_id}:{token}"
     return f"{_ENCRYPTED_PREFIX}{token}"
 
 
+def needs_reencrypt(encrypted: Optional[str]) -> bool:
+    """Return True if a stored credential is not yet encrypted with the active primary key."""
+    if not encrypted:
+        return False
+    primary_id, _, _, rotation_enabled = parse_keyring()
+    if rotation_enabled:
+        return not encrypted.startswith(f"{_ENCRYPTED_V2_PREFIX}{primary_id}:")
+    return not encrypted.startswith(_ENCRYPTED_PREFIX)
+
+
 def decrypt_password(encrypted: str) -> str:
-    """Decrypt a Fernet-encrypted credential, with read fallback for legacy Base64 rows."""
+    """Decrypt enc2:<kid>:token, legacy enc:token (trying all keyring keys), or legacy Base64 rows."""
     global _warned_legacy_base64
+
+    _, _, all_keys, _ = parse_keyring()
+
+    if encrypted.startswith(_ENCRYPTED_V2_PREFIX):
+        rest = encrypted[len(_ENCRYPTED_V2_PREFIX):]
+        if ":" not in rest:
+            raise ValueError("Malformed enc2 credential payload.")
+        key_id, raw_token = rest.split(":", 1)
+        if key_id in all_keys:
+            try:
+                return Fernet(all_keys[key_id].encode("utf-8")).decrypt(raw_token.encode("utf-8")).decode("utf-8")
+            except InvalidToken as exc:
+                raise ValueError(f"Failed to decrypt credential with key '{key_id}'.") from exc
+        raise ValueError(f"Unknown encryption key id '{key_id}'. Add it to ENCRYPTION_KEYS.")
 
     if encrypted.startswith(_ENCRYPTED_PREFIX):
         token = encrypted[len(_ENCRYPTED_PREFIX):].encode("utf-8")
-        try:
-            return _get_fernet().decrypt(token).decode("utf-8")
-        except InvalidToken as exc:
-            raise ValueError("Failed to decrypt stored credential. Check ENCRYPTION_KEY / SECRET_KEY.") from exc
+        for key_val in all_keys.values():
+            try:
+                return Fernet(key_val.encode("utf-8")).decrypt(token).decode("utf-8")
+            except InvalidToken:
+                continue
+        raise ValueError("Failed to decrypt stored credential. Check ENCRYPTION_KEY / ENCRYPTION_KEYS.")
 
     if not _warned_legacy_base64:
         logger.warning(

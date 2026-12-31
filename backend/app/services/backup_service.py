@@ -10,10 +10,11 @@ from typing import Iterator, Optional, Tuple
 
 from minio import Minio
 from minio.error import S3Error
+from minio.retention import Retention
 
 from app.auth import decrypt_password
 from app.config import settings
-from app.models import Backup, BackupProfile, DatabaseType
+from app.models import Backup, BackupProfile, DatabaseType, StorageDestination
 from app.services.alert_service import alert_service
 from app.services.encryption_service import encrypt_file
 from app.services.mongo_helper import detect_mongo_auth_source, mongo_password_config
@@ -35,20 +36,87 @@ def compute_file_sha256(path: str) -> str:
     return digest.hexdigest()
 
 
+def is_backup_locked(backup: Backup, now: Optional[datetime] = None) -> bool:
+    """Return True if the backup is currently protected by S3 Object Lock."""
+    until = getattr(backup, "object_lock_until", None)
+    if until is None:
+        return False
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    ref = now or datetime.now(timezone.utc)
+    return until > ref
+
+
 class StorageService:
-    def __init__(self):
+    def __init__(
+        self,
+        *,
+        endpoint: Optional[str] = None,
+        external_url: Optional[str] = None,
+        access_key: Optional[str] = None,
+        secret_key: Optional[str] = None,
+        bucket: Optional[str] = None,
+        use_ssl: Optional[bool] = None,
+        region: Optional[str] = None,
+        object_lock_enabled: bool = False,
+        object_lock_mode: Optional[str] = None,
+        object_lock_days: int = 0,
+    ):
+        self._endpoint = endpoint
+        self._external_url = external_url
+        self._access_key = access_key
+        self._secret_key = secret_key
+        self._bucket = bucket
+        self._use_ssl = use_ssl
+        self._region = region
+        self.object_lock_enabled = object_lock_enabled
+        self.object_lock_mode = (object_lock_mode or "GOVERNANCE").upper()
+        self.object_lock_days = int(object_lock_days or 0)
         self._client: Optional[Minio] = None
         self._bucket_checked = False
+
+    @classmethod
+    def from_destination(cls, dest: StorageDestination) -> "StorageService":
+        return cls(
+            endpoint=dest.endpoint,
+            external_url=dest.external_url or f"{'https' if dest.use_ssl else 'http'}://{dest.endpoint}",
+            access_key=decrypt_password(dest.access_key_encrypted),
+            secret_key=decrypt_password(dest.secret_key_encrypted),
+            bucket=dest.bucket,
+            use_ssl=bool(dest.use_ssl),
+            region=dest.region or None,
+            object_lock_enabled=bool(dest.object_lock_enabled),
+            object_lock_mode=dest.object_lock_mode or "GOVERNANCE",
+            object_lock_days=int(dest.object_lock_days or 0),
+        )
+
+    @property
+    def endpoint(self) -> str:
+        return self._endpoint or settings.storage_endpoint
+
+    @property
+    def external_url(self) -> str:
+        return self._external_url or settings.storage_external_url
+
+    @property
+    def bucket(self) -> str:
+        return self._bucket or settings.storage_bucket
+
+    @property
+    def use_ssl(self) -> bool:
+        return settings.storage_use_ssl if self._use_ssl is None else self._use_ssl
 
     @property
     def client(self) -> Minio:
         if self._client is None:
-            self._client = Minio(
-                settings.storage_endpoint,
-                access_key=settings.storage_access_key,
-                secret_key=settings.storage_secret_key,
-                secure=settings.storage_use_ssl,
-            )
+            kwargs = {
+                "access_key": self._access_key or settings.storage_access_key,
+                "secret_key": self._secret_key or settings.storage_secret_key,
+                "secure": self.use_ssl,
+            }
+            if self._region:
+                kwargs["region"] = self._region
+            self._client = Minio(self.endpoint, **kwargs)
         if not self._bucket_checked:
             self._ensure_bucket_exists()
         return self._client
@@ -56,30 +124,45 @@ class StorageService:
     def _ensure_bucket_exists(self) -> None:
         """Create bucket if it doesn't exist."""
         try:
-            if not self._client.bucket_exists(settings.storage_bucket):
-                self._client.make_bucket(settings.storage_bucket)
+            if not self._client.bucket_exists(self.bucket):
+                self._client.make_bucket(self.bucket, object_lock=self.object_lock_enabled)
             self._bucket_checked = True
         except Exception as e:
-            logger.warning("Could not verify/create storage bucket '%s': %s", settings.storage_bucket, e)
+            logger.warning("Could not verify/create storage bucket '%s': %s", self.bucket, e)
 
     def upload_file(self, local_path: str, object_name: str) -> Tuple[str, int]:
         """Upload file to storage and return (object_name, file_size)."""
+        obj, size, _, _ = self.upload_file_with_lock(local_path, object_name)
+        return obj, size
+
+    def upload_file_with_lock(
+        self, local_path: str, object_name: str
+    ) -> Tuple[str, int, Optional[datetime], Optional[str]]:
+        """Upload file (optionally applying S3 Object Lock retention) and return metadata."""
         try:
             file_size = os.path.getsize(local_path)
+            lock_until: Optional[datetime] = None
+            lock_mode: Optional[str] = None
+            retention = None
+            if self.object_lock_enabled and self.object_lock_days > 0:
+                lock_mode = self.object_lock_mode if self.object_lock_mode in ("GOVERNANCE", "COMPLIANCE") else "GOVERNANCE"
+                lock_until = datetime.now(timezone.utc) + timedelta(days=self.object_lock_days)
+                retention = Retention(lock_mode, lock_until)
             self.client.fput_object(
-                settings.storage_bucket,
+                self.bucket,
                 object_name,
                 local_path,
+                retention=retention,
             )
-            return object_name, file_size
+            return object_name, file_size, lock_until, lock_mode
         except S3Error as e:
-            raise RuntimeError(f"Failed to upload to storage: {e}") from e
+            raise RuntimeError(f"Failed to upload to storage ({self.endpoint}/{self.bucket}): {e}") from e
 
     def download_file(self, object_name: str, local_path: str) -> None:
         """Download file from storage."""
         try:
             self.client.fget_object(
-                settings.storage_bucket,
+                self.bucket,
                 object_name,
                 local_path,
             )
@@ -89,13 +172,13 @@ class StorageService:
     def delete_file(self, object_name: str) -> None:
         """Delete file from storage."""
         try:
-            self.client.remove_object(settings.storage_bucket, object_name)
+            self.client.remove_object(self.bucket, object_name)
         except S3Error as e:
             logger.error("Error deleting object '%s' from storage: %s", object_name, e)
 
     def stream_object(self, object_name: str, chunk_size: int = _CHUNK_SIZE) -> Iterator[bytes]:
         """Stream an object from storage in chunks and always release the connection."""
-        response = self.client.get_object(settings.storage_bucket, object_name)
+        response = self.client.get_object(self.bucket, object_name)
         try:
             for chunk in response.stream(chunk_size):
                 yield chunk
@@ -116,24 +199,51 @@ class StorageService:
         """Generate a presigned URL for downloading a file (expires in 1 hour by default)."""
         try:
             url = self.client.presigned_get_object(
-                settings.storage_bucket,
+                self.bucket,
                 object_name,
                 expires=timedelta(seconds=expires),
             )
             pattern = r"(https?://)[^/]+(/.+)"
-            return re.sub(pattern, f"{settings.storage_external_url}\\2", url)
+            return re.sub(pattern, f"{self.external_url}\\2", url)
         except S3Error as e:
             raise RuntimeError(f"Failed to generate download URL: {e}") from e
+
+
+def get_storage_for_destination(db, destination_id: Optional[int]) -> StorageService:
+    """Resolve a StorageService from a DB destination ID, or fall back to global .env storage."""
+    if db is not None and destination_id is not None:
+        dest = db.query(StorageDestination).filter(StorageDestination.id == destination_id).first()
+        if dest is not None:
+            return StorageService.from_destination(dest)
+    return storage_service
 
 
 class BackupService:
     def __init__(self):
         self.storage = StorageService()
 
-    def create_backup(self, profile: BackupProfile, backup_id: int) -> Tuple[str, int, str]:
+    def create_backup(
+        self,
+        profile: BackupProfile,
+        backup_id: int,
+        db=None,
+    ) -> Tuple[str, int, str]:
         """
         Create a database backup and upload to storage.
         Returns (s3_path, file_size, sha256_checksum) on success.
+        """
+        result = self.create_backup_with_metadata(profile, backup_id, db=db)
+        return result["file_path"], result["file_size"], result["checksum"]
+
+    def create_backup_with_metadata(
+        self,
+        profile: BackupProfile,
+        backup_id: int,
+        db=None,
+    ) -> dict:
+        """
+        Create a backup, upload to primary destination (with optional S3 Object Lock),
+        and mirror to secondary off-site destination if configured (3-2-1 backups).
         """
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         temp_dir = "/tmp/safedump_backups"
@@ -185,8 +295,43 @@ class BackupService:
             checksum = compute_file_sha256(final_file)
             suffix = (".gz" if profile.compression else "") + (".enc" if profile.encryption else "")
             s3_key = f"backups/{profile.id}/{backup_id}_{timestamp}.{ext}{suffix}"
-            s3_path, file_size = self.storage.upload_file(final_file, s3_key)
-            return s3_path, file_size, checksum
+
+            primary_storage = get_storage_for_destination(db, getattr(profile, "primary_destination_id", None))
+            if primary_storage is storage_service and self.storage is not storage_service:
+                primary_storage = self.storage
+            s3_path, file_size, lock_until, lock_mode = primary_storage.upload_file_with_lock(final_file, s3_key)
+
+            meta = {
+                "file_path": s3_path,
+                "file_size": file_size,
+                "checksum": checksum,
+                "storage_destination_id": getattr(profile, "primary_destination_id", None),
+                "object_lock_until": lock_until,
+                "object_lock_mode": lock_mode,
+                "replica_destination_id": None,
+                "replica_file_path": None,
+                "replica_status": None,
+                "replica_error": None,
+            }
+
+            secondary_id = getattr(profile, "secondary_destination_id", None)
+            if db is not None and secondary_id is not None and secondary_id != getattr(profile, "primary_destination_id", None):
+                meta["replica_destination_id"] = secondary_id
+                try:
+                    sec_storage = get_storage_for_destination(db, secondary_id)
+                    rep_path, _, rep_lock_until, rep_lock_mode = sec_storage.upload_file_with_lock(final_file, s3_key)
+                    meta["replica_file_path"] = rep_path
+                    meta["replica_status"] = "completed"
+                    if rep_lock_until and (lock_until is None or rep_lock_until > lock_until):
+                        meta["object_lock_until"] = rep_lock_until
+                        meta["object_lock_mode"] = rep_lock_mode
+                    logger.info("Replicated backup #%d to secondary destination #%d", backup_id, secondary_id)
+                except Exception as rep_exc:
+                    logger.exception("Secondary replication failed for backup #%d", backup_id)
+                    meta["replica_status"] = "failed"
+                    meta["replica_error"] = str(rep_exc)[:500]
+
+            return meta
         finally:
             for path in temp_files:
                 if os.path.exists(path):
@@ -195,7 +340,7 @@ class BackupService:
                     except OSError as exc:
                         logger.warning("Failed to remove temp backup file '%s': %s", path, exc)
 
-    def verify_backup(self, backup: Backup) -> Tuple[bool, Optional[str], Optional[str], str]:
+    def verify_backup(self, backup: Backup, db=None) -> Tuple[bool, Optional[str], Optional[str], str]:
         """
         Verify a backup stored in object storage via streaming SHA-256.
         Returns (verified, expected_checksum, actual_checksum, message).
@@ -203,7 +348,10 @@ class BackupService:
         if not backup.file_path:
             return False, backup.checksum, None, "Backup has no stored file path."
 
-        actual_checksum, byte_count = self.storage.compute_object_sha256(backup.file_path)
+        target_storage = get_storage_for_destination(db, getattr(backup, "storage_destination_id", None))
+        if target_storage is storage_service and self.storage is not storage_service:
+            target_storage = self.storage
+        actual_checksum, byte_count = target_storage.compute_object_sha256(backup.file_path)
         if byte_count == 0:
             return False, backup.checksum, actual_checksum, "Stored backup file is empty (0 bytes)."
 

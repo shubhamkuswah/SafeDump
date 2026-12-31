@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.auth import decrypt_password, encrypt_password, enforce_scope, get_current_user
 from app.config import settings
 from app.database import get_db
-from app.models import BackupProfile, DatabaseType, User
+from app.models import BackupProfile, DatabaseType, StorageDestination, User
 from app.schemas import (
     BackupProfileCreate,
     BackupProfileResponse,
@@ -42,6 +42,18 @@ def _serialize_profile(profile: BackupProfile) -> BackupProfileResponse:
     return resp
 
 
+def _validate_destination_owner(db: Session, user_id: int, dest_id: int | None) -> None:
+    if dest_id is None:
+        return
+    dest = (
+        db.query(StorageDestination)
+        .filter(StorageDestination.id == dest_id, StorageDestination.user_id == user_id)
+        .first()
+    )
+    if not dest:
+        raise HTTPException(status_code=404, detail=f"Storage destination #{dest_id} not found")
+
+
 def _validate_cron(cron_expression: str | None) -> None:
     if not cron_expression:
         return
@@ -64,6 +76,8 @@ async def create_profile(
     enforce_scope(request, "profiles:write")
     _validate_cron(profile_data.schedule_cron)
     _validate_cron(profile_data.verify_schedule_cron)
+    _validate_destination_owner(db, current_user.id, profile_data.primary_destination_id)
+    _validate_destination_owner(db, current_user.id, profile_data.secondary_destination_id)
     encrypted_pwd = encrypt_password(profile_data.password or "")
     verify_pwd_enc = (
         encrypt_password(profile_data.verify_target_password)
@@ -107,6 +121,8 @@ async def create_profile(
         verify_target_username=(profile_data.verify_target_username or "").strip() or None,
         verify_target_password_encrypted=verify_pwd_enc,
         heartbeat_url_encrypted=heartbeat_enc,
+        primary_destination_id=profile_data.primary_destination_id,
+        secondary_destination_id=profile_data.secondary_destination_id,
     )
     db.add(db_profile)
     db.commit()
@@ -223,6 +239,10 @@ async def update_profile(
         if key in update_data and isinstance(update_data[key], str):
             update_data[key] = update_data[key].strip() or None
 
+    for key in ("primary_destination_id", "secondary_destination_id"):
+        if key in update_data:
+            _validate_destination_owner(db, current_user.id, update_data[key])
+
     for key, value in update_data.items():
         setattr(profile, key, value)
 
@@ -264,7 +284,7 @@ async def delete_profile(
     db: Session = Depends(get_db),
 ):
     enforce_scope(request, "profiles:write")
-    from app.services.backup_service import storage_service
+    from app.services.backup_service import get_storage_for_destination, is_backup_locked
 
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
@@ -272,6 +292,13 @@ async def delete_profile(
     ).first()
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
+
+    locked = [b for b in profile.backups if is_backup_locked(b)]
+    if locked:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot delete profile while {len(locked)} backup(s) are protected by S3 Object Lock.",
+        )
 
     if settings.RUN_SCHEDULER_IN_API:
         from app.services.scheduler_service import scheduler_service
@@ -286,9 +313,14 @@ async def delete_profile(
     for backup in profile.backups:
         if backup.file_path:
             try:
-                storage_service.delete_file(backup.file_path)
+                get_storage_for_destination(db, backup.storage_destination_id).delete_file(backup.file_path)
             except Exception as exc:
                 logger.warning("Failed to delete object '%s' during profile delete: %s", backup.file_path, exc)
+        if backup.replica_file_path and backup.replica_destination_id:
+            try:
+                get_storage_for_destination(db, backup.replica_destination_id).delete_file(backup.replica_file_path)
+            except Exception as exc:
+                logger.warning("Failed to delete replica '%s' during profile delete: %s", backup.replica_file_path, exc)
 
     db.delete(profile)
     db.commit()

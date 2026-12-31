@@ -89,6 +89,8 @@ class BackupProfileCreate(BaseModel):
     verify_target_username: Optional[str] = None
     verify_target_password: Optional[str] = None
     heartbeat_url: Optional[str] = Field(default=None, max_length=1024)
+    primary_destination_id: Optional[int] = None
+    secondary_destination_id: Optional[int] = None
 
 
 class BackupProfileUpdate(BaseModel):
@@ -113,6 +115,8 @@ class BackupProfileUpdate(BaseModel):
     clear_verify_target: bool = False
     heartbeat_url: Optional[str] = Field(default=None, max_length=1024)
     clear_heartbeat: bool = False
+    primary_destination_id: Optional[int] = None
+    secondary_destination_id: Optional[int] = None
 
 
 class TestConnectionRequest(BaseModel):
@@ -149,6 +153,8 @@ class BackupProfileResponse(BaseModel):
     verify_target_password_configured: bool = False
     heartbeat_configured: bool = False
     heartbeat_url_preview: Optional[str] = None
+    primary_destination_id: Optional[int] = None
+    secondary_destination_id: Optional[int] = None
     is_paused: bool
     created_at: datetime
     updated_at: datetime
@@ -239,6 +245,13 @@ class BackupResponse(BaseModel):
     profile_id: int
     status: BackupStatus
     file_path: Optional[str]
+    storage_destination_id: Optional[int] = None
+    replica_destination_id: Optional[int] = None
+    replica_file_path: Optional[str] = None
+    replica_status: Optional[str] = None
+    replica_error: Optional[str] = None
+    object_lock_until: Optional[datetime] = None
+    object_lock_mode: Optional[str] = None
     file_size: Optional[int]
     checksum: Optional[str] = None
     verified_at: Optional[datetime] = None
@@ -342,3 +355,63 @@ class ApiTokenResponse(BaseModel):
 
 class ApiTokenCreatedResponse(ApiTokenResponse):
     token: str  # Shown once upon creation
+
+
+class StorageDestinationCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    provider: str = Field(default="s3", pattern="^(minio|s3|r2|b2|custom)$")
+    endpoint: str = Field(..., min_length=1, max_length=255)
+    external_url: Optional[str] = Field(default=None, max_length=255)
+    bucket: str = Field(..., min_length=1, max_length=255)
+    region: Optional[str] = Field(default=None, max_length=64)
+    use_ssl: bool = True
+    access_key: str = Field(..., min_length=1)
+    secret_key: str = Field(..., min_length=1)
+    object_lock_enabled: bool = False
+    object_lock_mode: Optional[str] = Field(default="GOVERNANCE", pattern="^(GOVERNANCE|COMPLIANCE)$")
+    object_lock_days: int = Field(default=0, ge=0, le=3650)
+
+
+class StorageDestinationUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    provider: Optional[str] = Field(default=None, pattern="^(minio|s3|r2|b2|custom)$")
+    endpoint: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    external_url: Optional[str] = Field(default=None, max_length=255)
+    bucket: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    region: Optional[str] = Field(default=None, max_length=64)
+    use_ssl: Optional[bool] = None
+    access_key: Optional[str] = None
+    secret_key: Optional[str] = None
+    object_lock_enabled: Optional[bool] = None
+    object_lock_mode: Optional[str] = Field(default=None, pattern="^(GOVERNANCE|COMPLIANCE)$")
+    object_lock_days: Optional[int] = Field(default=None, ge=0, le=3650)
+
+
+class StorageDestinationResponse(BaseModel):
+    id: int
+    name: str
+    provider: str
+    endpoint: str
+    external_url: Optional[str] = None
+    bucket: str
+    region: Optional[str] = None
+    use_ssl: bool
+    access_key_preview: str
+    object_lock_enabled: bool
+    object_lock_mode: Optional[str] = None
+    object_lock_days: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class KeyringStatusResponse(BaseModel):
+    active_key_id: str
+    key_ids: List[str]
+    key_count: int
+    rotation_enabled: bool
+
+
+class ReencryptResponse(BaseModel):
+    active_key_id: str
+    reencrypted_count: int
+    message: str

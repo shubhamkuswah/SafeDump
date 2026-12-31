@@ -26,7 +26,11 @@ from app.schemas import (
 )
 from app.services.alert_service import alert_service
 from app.services.audit_service import log_audit
-from app.services.backup_service import backup_service
+from app.services.backup_service import (
+    backup_service,
+    get_storage_for_destination,
+    is_backup_locked,
+)
 from app.services.encryption_service import decrypt_stream
 from app.services.job_runner import execute_backup_job
 from app.services.restore_service import restore_service
@@ -133,9 +137,14 @@ async def run_retention_cleanup(
                 continue
             if backup.file_path:
                 try:
-                    backup_service.storage.delete_file(backup.file_path)
+                    get_storage_for_destination(db, backup.storage_destination_id).delete_file(backup.file_path)
                 except Exception as exc:
                     logger.warning("Failed to delete object '%s' during manual cleanup: %s", backup.file_path, exc)
+            if backup.replica_file_path and backup.replica_destination_id:
+                try:
+                    get_storage_for_destination(db, backup.replica_destination_id).delete_file(backup.replica_file_path)
+                except Exception as exc:
+                    logger.warning("Failed to delete replica '%s' during manual cleanup: %s", backup.replica_file_path, exc)
             size = int(backup.file_size or 0)
             prof_bytes += size
             freed_bytes += size
@@ -254,7 +263,8 @@ async def download_backup(
 
     try:
         filename = os.path.basename(backup.file_path) or f"backup-{backup.id}.dump"
-        stream = backup_service.storage.stream_object(backup.file_path)
+        target_storage = get_storage_for_destination(db, backup.storage_destination_id)
+        stream = target_storage.stream_object(backup.file_path)
         if backup.file_path.endswith(".enc") and not raw:
             stream = decrypt_stream(stream)
             filename = filename[:-4]
@@ -315,7 +325,7 @@ async def dry_run_restore_backup(
 
     now = datetime.now(timezone.utc)
     try:
-        result = restore_service.dry_run_restore(backup, profile, target=target)
+        result = restore_service.dry_run_restore(backup, profile, target=target, db=db)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -399,7 +409,7 @@ async def verify_backup(
         raise HTTPException(status_code=400, detail="Only completed backups can be verified")
 
     try:
-        verified, expected, actual, message = backup_service.verify_backup(backup)
+        verified, expected, actual, message = backup_service.verify_backup(backup, db=db)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to verify backup: {e}") from e
 
@@ -481,11 +491,23 @@ async def delete_backup(
     if not backup:
         raise HTTPException(status_code=404, detail="Backup not found")
 
+    if is_backup_locked(backup):
+        lock_str = backup.object_lock_until.strftime("%Y-%m-%d %H:%M UTC")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Backup #{backup_id} is immutable (S3 Object Lock {backup.object_lock_mode or 'GOVERNANCE'}) until {lock_str}.",
+        )
+
     if backup.file_path:
         try:
-            backup_service.storage.delete_file(backup.file_path)
+            get_storage_for_destination(db, backup.storage_destination_id).delete_file(backup.file_path)
         except Exception as e:
             logger.error("Error deleting backup file '%s': %s", backup.file_path, e)
+    if backup.replica_file_path and backup.replica_destination_id:
+        try:
+            get_storage_for_destination(db, backup.replica_destination_id).delete_file(backup.replica_file_path)
+        except Exception as e:
+            logger.error("Error deleting replica file '%s': %s", backup.replica_file_path, e)
 
     db.delete(backup)
     db.commit()

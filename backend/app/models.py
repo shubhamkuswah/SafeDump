@@ -74,6 +74,11 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    storage_destinations = relationship(
+        "StorageDestination",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 
 class UserAlertSettings(Base):
@@ -117,6 +122,12 @@ class BackupProfile(Base):
     verify_target_username = Column(String, nullable=True)
     verify_target_password_encrypted = Column(String, nullable=True)
     heartbeat_url_encrypted = Column(String, nullable=True)  # Healthchecks.io / Uptime Kuma push URL
+    primary_destination_id = Column(
+        Integer, ForeignKey("storage_destinations.id", ondelete="SET NULL"), nullable=True
+    )
+    secondary_destination_id = Column(
+        Integer, ForeignKey("storage_destinations.id", ondelete="SET NULL"), nullable=True
+    )
     is_paused = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=_utcnow)
     updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
@@ -136,6 +147,17 @@ class Backup(Base):
     profile_id = Column(Integer, ForeignKey("backup_profiles.id"), nullable=False)
     status = Column(Enum(BackupStatus), default=BackupStatus.PENDING)
     file_path = Column(String, nullable=True)  # S3/MinIO object key
+    storage_destination_id = Column(
+        Integer, ForeignKey("storage_destinations.id", ondelete="SET NULL"), nullable=True
+    )
+    replica_destination_id = Column(
+        Integer, ForeignKey("storage_destinations.id", ondelete="SET NULL"), nullable=True
+    )
+    replica_file_path = Column(String, nullable=True)
+    replica_status = Column(String(24), nullable=True)  # "completed" or "failed"
+    replica_error = Column(Text, nullable=True)
+    object_lock_until = Column(DateTime(timezone=True), nullable=True)
+    object_lock_mode = Column(String(16), nullable=True)  # "GOVERNANCE" or "COMPLIANCE"
     file_size = Column(Integer, nullable=True)  # bytes
     checksum = Column(String(64), nullable=True)  # SHA-256 hex digest
     verified_at = Column(DateTime(timezone=True), nullable=True)
@@ -207,3 +229,26 @@ class ApiToken(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow)
 
     user = relationship("User", back_populates="api_tokens")
+
+
+class StorageDestination(Base):
+    __tablename__ = "storage_destinations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    provider = Column(String(32), nullable=False, default="s3")  # minio, s3, r2, b2, custom
+    endpoint = Column(String(255), nullable=False)
+    external_url = Column(String(255), nullable=True)
+    bucket = Column(String(255), nullable=False)
+    region = Column(String(64), nullable=True)
+    use_ssl = Column(Boolean, default=True)
+    access_key_encrypted = Column(String, nullable=False)
+    secret_key_encrypted = Column(String, nullable=False)
+    object_lock_enabled = Column(Boolean, default=False)
+    object_lock_mode = Column(String(16), nullable=True)  # GOVERNANCE or COMPLIANCE
+    object_lock_days = Column(Integer, default=0)
+    created_at = Column(DateTime(timezone=True), default=_utcnow)
+    updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+    user = relationship("User", back_populates="storage_destinations")

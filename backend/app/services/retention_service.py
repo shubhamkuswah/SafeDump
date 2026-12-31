@@ -57,6 +57,13 @@ def get_retention_candidates(
         candidates = []
         profile_bytes = 0
         for b in old_backups:
+            until = getattr(b, "object_lock_until", None)
+            if until is not None:
+                if until.tzinfo is None:
+                    until = until.replace(tzinfo=timezone.utc)
+                if until > ref_now:
+                    # Skip immutable backups protected by S3 Object Lock
+                    continue
             size = int(b.file_size or 0)
             profile_bytes += size
             created = b.created_at

@@ -77,7 +77,8 @@ def test_production_settings_validation():
 
 def test_streaming_aes_gcm_round_trip_and_tamper_detection(monkeypatch):
     key = Fernet.generate_key().decode("utf-8")
-    monkeypatch.setattr("app.services.encryption_service.settings.ENCRYPTION_KEY", key)
+    monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEY", key)
+    monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEYS", "")
 
     # Multi-chunk payload (> 3 chunks at 1024-byte chunk size)
     payload = os.urandom(3500) + b"END_MARKER"
@@ -360,3 +361,65 @@ def test_heartbeat_url_helpers_and_csv_neutralization():
     assert _safe_csv_cell("=CMD|' /C calc'!A0").startswith("'=CMD")
     assert _safe_csv_cell("+1+1") == "'+1+1"
     assert _safe_csv_cell("normal text") == "normal text"
+
+
+def test_sfdenc02_keyring_rotation_and_credential_reencrypt(monkeypatch):
+    from app.auth import needs_reencrypt
+
+    k1 = Fernet.generate_key().decode("utf-8")
+    k2 = Fernet.generate_key().decode("utf-8")
+
+    # 1. Legacy single-key SFDENC01 archive + enc: credential created with k1
+    monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEY", k1)
+    monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEYS", "")
+    old_cred = encrypt_password("db-pass-v1")
+    assert old_cred.startswith("enc:")
+
+    payload = b"rotation-payload-" * 200
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src = os.path.join(tmpdir, "src.bin")
+        v1_enc = os.path.join(tmpdir, "v1.enc")
+        v2_k1_enc = os.path.join(tmpdir, "v2_k1.enc")
+        v2_k2_enc = os.path.join(tmpdir, "v2_k2.enc")
+        out = os.path.join(tmpdir, "out.bin")
+        with open(src, "wb") as f:
+            f.write(payload)
+
+        encrypt_file(src, v1_enc, chunk_size=512)
+        with open(v1_enc, "rb") as f:
+            assert f.read(8) == b"SFDENC01"
+
+        # 2. Switch to multi-key keyring starting with k1
+        monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEYS", f"k1:{k1}")
+        cred_k1 = encrypt_password("db-pass-v2")
+        assert cred_k1.startswith("enc2:k1:")
+        encrypt_file(src, v2_k1_enc, chunk_size=512)
+        with open(v2_k1_enc, "rb") as f:
+            assert f.read(8) == b"SFDENC02"
+
+        # 3. Rotate active key to k2 while keeping k1 readable
+        monkeypatch.setattr("app.services.keyring.settings.ENCRYPTION_KEYS", f"k2:{k2},k1:{k1}")
+        assert decrypt_password(old_cred) == "db-pass-v1"
+        assert decrypt_password(cred_k1) == "db-pass-v2"
+        assert needs_reencrypt(old_cred) is True
+        assert needs_reencrypt(cred_k1) is True
+
+        cred_k2 = encrypt_password("db-pass-v2")
+        assert cred_k2.startswith("enc2:k2:")
+        assert needs_reencrypt(cred_k2) is False
+
+        encrypt_file(src, v2_k2_enc, chunk_size=512)
+
+        for path in (v1_enc, v2_k1_enc, v2_k2_enc):
+            decrypt_file(path, out)
+            with open(out, "rb") as f:
+                assert f.read() == payload
+
+            with open(path, "rb") as f:
+                ct = f.read()
+
+            def _iter(buf=ct):
+                for i in range(0, len(buf), 113):
+                    yield buf[i : i + 113]
+
+            assert b"".join(decrypt_stream(_iter())) == payload
