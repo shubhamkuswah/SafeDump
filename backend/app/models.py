@@ -69,6 +69,11 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    api_tokens = relationship(
+        "ApiToken",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 
 class UserAlertSettings(Base):
@@ -111,6 +116,7 @@ class BackupProfile(Base):
     verify_target_database = Column(String, nullable=True)
     verify_target_username = Column(String, nullable=True)
     verify_target_password_encrypted = Column(String, nullable=True)
+    heartbeat_url_encrypted = Column(String, nullable=True)  # Healthchecks.io / Uptime Kuma push URL
     is_paused = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=_utcnow)
     updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
@@ -184,3 +190,20 @@ class AuditLog(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow, index=True)
 
     user = relationship("User", back_populates="audit_logs")
+
+
+class ApiToken(Base):
+    __tablename__ = "api_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    token_prefix = Column(String(20), nullable=False)
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)
+    scopes = Column(String(255), nullable=False, default="backups:read,backups:write,profiles:read")
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_utcnow)
+
+    user = relationship("User", back_populates="api_tokens")

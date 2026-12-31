@@ -74,6 +74,10 @@ export const getRetentionPreview = (profileId = null) =>
   api.get('/api/backups/retention-preview', {
     params: profileId && profileId !== 'all' ? { profile_id: profileId } : undefined,
   });
+export const runRetentionCleanup = (profileId = null) =>
+  api.post('/api/backups/retention-cleanup', null, {
+    params: profileId && profileId !== 'all' ? { profile_id: profileId } : undefined,
+  });
 
 // Restores
 export const getRestores = (limit = 25, offset = 0) =>
@@ -94,5 +98,17 @@ export const getAuditLogs = ({ action, resourceType, search, limit = 25, offset 
   if (search && search.trim()) params.search = search.trim();
   return api.get('/api/audit', { params });
 };
+export const exportAuditLogs = ({ format = 'csv', action, resourceType, search } = {}) => {
+  const params = { format };
+  if (action && action !== 'all') params.action = action;
+  if (resourceType && resourceType !== 'all') params.resource_type = resourceType;
+  if (search && search.trim()) params.search = search.trim();
+  return api.get('/api/audit/export', { params, responseType: 'blob' });
+};
+
+// API Tokens
+export const getApiTokens = () => api.get('/api/tokens');
+export const createApiToken = (data) => api.post('/api/tokens', data);
+export const revokeApiToken = (id) => api.delete(`/api/tokens/${id}`);
 
 export default api;

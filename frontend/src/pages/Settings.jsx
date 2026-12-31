@@ -1,13 +1,38 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from 'react-toastify';
-import { Bell, Mail, Webhook, Send, Save, Trash2, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
-import { getAlertSettings, updateAlertSettings, sendTestAlert } from '../api';
+import { Bell, Mail, Webhook, Send, Save, Trash2, Loader2, CheckCircle2, AlertCircle, KeyRound, Copy, Check, Plus } from 'lucide-react';
+import {
+  getAlertSettings,
+  updateAlertSettings,
+  sendTestAlert,
+  getApiTokens,
+  createApiToken,
+  revokeApiToken,
+} from '../api';
+import { formatRelativeTime } from '../utils';
+
+const AVAILABLE_SCOPES = [
+  { id: 'backups:write', label: 'backups:write' },
+  { id: 'backups:read', label: 'backups:read' },
+  { id: 'profiles:read', label: 'profiles:read' },
+  { id: 'profiles:write', label: 'profiles:write' },
+  { id: 'restores:write', label: 'restores:write' },
+  { id: 'audit:read', label: 'audit:read' },
+  { id: 'metrics:read', label: 'metrics:read' },
+];
 
 function Settings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
+  const [tokens, setTokens] = useState([]);
+  const [tokenName, setTokenName] = useState('');
+  const [tokenScopes, setTokenScopes] = useState(['backups:read', 'backups:write', 'profiles:read']);
+  const [tokenExpiry, setTokenExpiry] = useState('90');
+  const [creatingToken, setCreatingToken] = useState(false);
+  const [createdToken, setCreatedToken] = useState(null);
+  const [copiedToken, setCopiedToken] = useState(false);
   const [meta, setMeta] = useState({
     webhook_configured: false,
     webhook_url_preview: null,
@@ -49,15 +74,71 @@ function Settings() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await getAlertSettings();
-        applyResponse(res.data);
+        const [alertRes, tokRes] = await Promise.all([getAlertSettings(), getApiTokens()]);
+        applyResponse(alertRes.data);
+        setTokens(tokRes.data || []);
       } catch {
-        toast.error('Failed to load alert settings');
+        toast.error('Failed to load settings');
       } finally {
         setLoading(false);
       }
     })();
   }, []);
+
+  const toggleScope = (scope) => {
+    setTokenScopes((prev) =>
+      prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]
+    );
+  };
+
+  const handleCreateToken = async (e) => {
+    e.preventDefault();
+    if (!tokenName.trim()) return;
+    if (tokenScopes.length === 0) {
+      toast.warning('Select at least one scope');
+      return;
+    }
+    setCreatingToken(true);
+    try {
+      const res = await createApiToken({
+        name: tokenName.trim(),
+        scopes: tokenScopes,
+        expires_in_days: tokenExpiry ? parseInt(tokenExpiry, 10) : null,
+      });
+      setCreatedToken(res.data.token);
+      setCopiedToken(false);
+      setTokenName('');
+      const listRes = await getApiTokens();
+      setTokens(listRes.data || []);
+      toast.success('API token created — copy it now');
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to create API token');
+    } finally {
+      setCreatingToken(false);
+    }
+  };
+
+  const handleRevokeToken = async (tok) => {
+    try {
+      await revokeApiToken(tok.id);
+      const listRes = await getApiTokens();
+      setTokens(listRes.data || []);
+      toast.info(`Revoked token "${tok.name}"`);
+    } catch {
+      toast.error('Failed to revoke token');
+    }
+  };
+
+  const handleCopyToken = async () => {
+    if (!createdToken) return;
+    try {
+      await navigator.clipboard.writeText(createdToken);
+      setCopiedToken(true);
+      setTimeout(() => setCopiedToken(false), 1800);
+    } catch {
+      toast.error('Copy failed');
+    }
+  };
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -372,6 +453,140 @@ function Settings() {
           </button>
         </div>
       </form>
+
+      {/* Scoped API Tokens */}
+      <div className="panel" style={{ marginTop: 18 }}>
+        <div className="panel-header">
+          <div className="panel-title">
+            <KeyRound size={15} aria-hidden="true" />
+            API Tokens (CI/CD Automation)
+          </div>
+        </div>
+        <div className="panel-padded">
+          <p className="field-hint" style={{ marginBottom: 14 }}>
+            Create revocable bearer tokens (<span className="mono">sfd_…</span>) to trigger pre-deploy backups or scrape{' '}
+            <span className="mono">/metrics</span> without sharing your login password.
+          </p>
+
+          {createdToken && (
+            <div className="callout callout-success" style={{ marginBottom: 14, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 3 }}>
+                  Copy your new token now — it won&apos;t be shown again
+                </div>
+                <code className="mono" style={{ fontSize: 12, wordBreak: 'break-all' }}>{createdToken}</code>
+              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyToken}>
+                {copiedToken ? <Check size={13} /> : <Copy size={13} />}
+                {copiedToken ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleCreateToken} style={{ marginBottom: 16 }}>
+            <div className="form-grid-2" style={{ marginBottom: 10 }}>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label className="field-label" htmlFor="tok-name">Token name</label>
+                <input
+                  id="tok-name"
+                  type="text"
+                  className="input"
+                  placeholder="GitHub Actions Deploy"
+                  value={tokenName}
+                  onChange={(e) => setTokenName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label className="field-label" htmlFor="tok-exp">Expiration</label>
+                <select
+                  id="tok-exp"
+                  className="select"
+                  value={tokenExpiry}
+                  onChange={(e) => setTokenExpiry(e.target.value)}
+                >
+                  <option value="30">30 days</option>
+                  <option value="90">90 days</option>
+                  <option value="365">1 year</option>
+                  <option value="">Never</option>
+                </select>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+              {AVAILABLE_SCOPES.map(({ id, label }) => {
+                const active = tokenScopes.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => toggleScope(id)}
+                    style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button type="submit" className="btn btn-primary btn-sm" disabled={creatingToken || !tokenName.trim()}>
+              {creatingToken ? <Loader2 size={13} className="spinner" /> : <Plus size={13} />}
+              Generate token
+            </button>
+          </form>
+
+          {tokens.length > 0 && (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Prefix</th>
+                    <th>Scopes</th>
+                    <th>Last Used</th>
+                    <th>Status</th>
+                    <th className="align-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tokens.map((tok) => (
+                    <tr key={tok.id}>
+                      <td style={{ fontWeight: 500 }}>{tok.name}</td>
+                      <td className="mono" style={{ fontSize: 12 }}>{tok.token_prefix}…</td>
+                      <td className="mono" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                        {tok.scopes.join(', ')}
+                      </td>
+                      <td style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                        {tok.last_used_at ? formatRelativeTime(tok.last_used_at) : 'Never'}
+                      </td>
+                      <td>
+                        {tok.revoked_at ? (
+                          <span className="badge badge-danger">Revoked</span>
+                        ) : (
+                          <span className="badge badge-success">Active</span>
+                        )}
+                      </td>
+                      <td className="align-right">
+                        {!tok.revoked_at && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ color: 'var(--danger-text)' }}
+                            onClick={() => handleRevokeToken(tok)}
+                          >
+                            <Trash2 size={13} /> Revoke
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -9,9 +9,11 @@ from cryptography.fernet import Fernet
 
 from app.auth import decrypt_password, encrypt_password
 from app.config import Settings
+from app.routers.audit import _safe_csv_cell
 from app.services.alert_service import _format_webhook_payload, classify_webhook_type, mask_webhook_url
 from app.services.backup_service import compute_file_sha256
 from app.services.encryption_service import decrypt_file, decrypt_stream, encrypt_file
+from app.services.heartbeat_service import build_heartbeat_target, mask_heartbeat_url, validate_heartbeat_url
 from app.services.mongo_helper import MONGO_ARCHIVE_MAGIC, parse_mongo_archive_summary
 from app.services.pg_client import parse_server_major_version, select_pg_binary
 from app.services.redis_helper import (
@@ -336,3 +338,25 @@ def test_redis_snapshot_parser_and_db_index():
         with open(bad_snap, "w", encoding="utf-8") as f:
             json.dump({"format": "wrong"}, f)
         assert parse_redis_snapshot_summary(bad_snap)["valid"] is False
+
+
+def test_heartbeat_url_helpers_and_csv_neutralization():
+    assert validate_heartbeat_url(" https://hc-ping.com/abc-123 ") == "https://hc-ping.com/abc-123"
+    with pytest.raises(ValueError):
+        validate_heartbeat_url("ftp://example.com/ping")
+
+    assert mask_heartbeat_url("https://hc-ping.com/secret-uuid") == "https://hc-ping.com/…"
+
+    # Healthchecks.io appends /fail on failure
+    assert build_heartbeat_target("https://hc-ping.com/abc-123", success=True) == "https://hc-ping.com/abc-123"
+    assert build_heartbeat_target("https://hc-ping.com/abc-123", success=False) == "https://hc-ping.com/abc-123/fail"
+
+    # Uptime Kuma uses ?status=up|down
+    kuma_fail = build_heartbeat_target("https://kuma.local/api/push/tok123?status=up", success=False, error="timeout")
+    assert "status=down" in kuma_fail
+    assert "msg=timeout" in kuma_fail
+
+    # Formula injection neutralization on CSV export
+    assert _safe_csv_cell("=CMD|' /C calc'!A0").startswith("'=CMD")
+    assert _safe_csv_cell("+1+1") == "'+1+1"
+    assert _safe_csv_cell("normal text") == "normal text"

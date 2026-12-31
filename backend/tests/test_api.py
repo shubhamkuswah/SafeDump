@@ -457,3 +457,99 @@ def test_audit_log_retention_preview_and_scheduled_verify(client: TestClient, mo
     filtered = client.get("/api/audit?resource_type=backup", headers=headers)
     assert filtered.status_code == 200
     assert all(item["resource_type"] == "backup" for item in filtered.json()["items"])
+
+
+def test_api_tokens_metrics_manual_cleanup_and_audit_export(client: TestClient, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    headers = _auth_headers(client)
+
+    # Create profile with Healthchecks heartbeat URL
+    prof_res = client.post(
+        "/api/profiles",
+        headers=headers,
+        json={
+            "name": "Metrics PG",
+            "database_type": "postgresql",
+            "host": "db.internal",
+            "port": 5432,
+            "database_name": "appdb",
+            "username": "postgres",
+            "password": "secret",
+            "retention_days": 7,
+            "heartbeat_url": "https://hc-ping.com/secret-uuid-1234",
+        },
+    )
+    assert prof_res.status_code == 201
+    pdata = prof_res.json()
+    profile_id = pdata["id"]
+    assert pdata["heartbeat_configured"] is True
+    assert "secret-uuid-1234" not in (pdata["heartbeat_url_preview"] or "")
+
+    # Scoped API token: backups:read + metrics:read only
+    tok_res = client.post(
+        "/api/tokens",
+        headers=headers,
+        json={"name": "CI Reader", "scopes": ["backups:read", "metrics:read"], "expires_in_days": 30},
+    )
+    assert tok_res.status_code == 201
+    raw_token = tok_res.json()["token"]
+    tok_id = tok_res.json()["id"]
+    assert raw_token.startswith("sfd_")
+    tok_headers = {"Authorization": f"Bearer {raw_token}"}
+
+    # Listing returns prefix only, never plaintext
+    listed = client.get("/api/tokens", headers=headers)
+    assert listed.status_code == 200
+    assert raw_token not in listed.text
+    assert listed.json()[0]["token_prefix"] == raw_token[:12]
+
+    # Allowed scope works, missing scope is 403, token management is 403
+    assert client.get("/api/backups", headers=tok_headers).status_code == 200
+    assert client.post("/api/backups", headers=tok_headers, json={"profile_id": profile_id}).status_code == 403
+    assert client.get("/api/tokens", headers=tok_headers).status_code == 403
+
+    # Metrics endpoint works with token & enforces METRICS_TOKEN when set
+    monkeypatch.setattr("app.routers.metrics.settings.METRICS_TOKEN", "prom-secret-xyz")
+    assert client.get("/metrics").status_code == 401
+    m_res = client.get("/metrics", headers={"Authorization": "Bearer prom-secret-xyz"})
+    assert m_res.status_code == 200
+    assert 'safedump_build_info{version="0.8.0"} 1' in m_res.text
+    assert "safedump_worker_queue_jobs" in m_res.text
+    assert client.get("/metrics", headers=tok_headers).status_code == 200
+
+    # Revoke token -> immediate 401
+    assert client.delete(f"/api/tokens/{tok_id}", headers=headers).status_code == 204
+    assert client.get("/api/backups", headers=tok_headers).status_code == 401
+
+    # Seed expired backup and run manual retention cleanup
+    db = TestingSessionLocal()
+    old_b = Backup(
+        profile_id=profile_id,
+        status=BackupStatus.COMPLETED,
+        file_path="backups/1/expired.dump.gz",
+        file_size=5120,
+        created_at=datetime.now(timezone.utc) - timedelta(days=30),
+    )
+    db.add(old_b)
+    db.commit()
+    db.close()
+
+    with patch("app.routers.backups.backup_service.storage.delete_file") as mock_del:
+        clean_res = client.post("/api/backups/retention-cleanup", headers=headers)
+        assert clean_res.status_code == 200
+        assert clean_res.json()["deleted_count"] == 1
+        assert clean_res.json()["freed_bytes"] == 5120
+        mock_del.assert_called_once_with("backups/1/expired.dump.gz")
+
+    # Audit export CSV & JSON
+    csv_res = client.get("/api/audit/export?format=csv", headers=headers)
+    assert csv_res.status_code == 200
+    assert "text/csv" in csv_res.headers["content-type"]
+    assert "retention.cleanup" in csv_res.text
+    assert "token.create" in csv_res.text
+
+    json_res = client.get("/api/audit/export?format=json", headers=headers)
+    assert json_res.status_code == 200
+    exported_actions = {row["action"] for row in json_res.json()}
+    assert {"retention.cleanup", "token.create", "token.revoke"}.issubset(exported_actions)

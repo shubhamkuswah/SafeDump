@@ -50,6 +50,10 @@ def run_migrations():
         ADD COLUMN IF NOT EXISTS verify_target_password_encrypted VARCHAR;
         """,
         """
+        ALTER TABLE backup_profiles
+        ADD COLUMN IF NOT EXISTS heartbeat_url_encrypted VARCHAR;
+        """,
+        """
         ALTER TABLE backups
         ADD COLUMN IF NOT EXISTS notes TEXT;
         """,

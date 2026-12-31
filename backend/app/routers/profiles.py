@@ -4,10 +4,10 @@ import subprocess
 from typing import List
 
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
-from app.auth import decrypt_password, encrypt_password, get_current_user
+from app.auth import decrypt_password, encrypt_password, enforce_scope, get_current_user
 from app.config import settings
 from app.database import get_db
 from app.models import BackupProfile, DatabaseType, User
@@ -19,6 +19,7 @@ from app.schemas import (
     TestConnectionRequest,
 )
 from app.services.audit_service import log_audit
+from app.services.heartbeat_service import mask_heartbeat_url, validate_heartbeat_url
 from app.services.mongo_helper import test_mongo_connection
 from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
 from app.services.redis_helper import test_redis_connection
@@ -32,6 +33,12 @@ router = APIRouter()
 def _serialize_profile(profile: BackupProfile) -> BackupProfileResponse:
     resp = BackupProfileResponse.model_validate(profile)
     resp.verify_target_password_configured = bool(profile.verify_target_password_encrypted)
+    resp.heartbeat_configured = bool(profile.heartbeat_url_encrypted)
+    if profile.heartbeat_url_encrypted:
+        try:
+            resp.heartbeat_url_preview = mask_heartbeat_url(decrypt_password(profile.heartbeat_url_encrypted))
+        except Exception:
+            resp.heartbeat_url_preview = "configured"
     return resp
 
 
@@ -49,10 +56,12 @@ def _validate_cron(cron_expression: str | None) -> None:
 
 @router.post("", response_model=BackupProfileResponse, status_code=status.HTTP_201_CREATED)
 async def create_profile(
+    request: Request,
     profile_data: BackupProfileCreate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    enforce_scope(request, "profiles:write")
     _validate_cron(profile_data.schedule_cron)
     _validate_cron(profile_data.verify_schedule_cron)
     encrypted_pwd = encrypt_password(profile_data.password or "")
@@ -61,6 +70,13 @@ async def create_profile(
         if profile_data.verify_target_password
         else None
     )
+    heartbeat_enc = None
+    if profile_data.heartbeat_url and profile_data.heartbeat_url.strip():
+        try:
+            hb_url = validate_heartbeat_url(profile_data.heartbeat_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        heartbeat_enc = encrypt_password(hb_url)
 
     host = profile_data.host.strip() if profile_data.host else "local"
     port = profile_data.port
@@ -90,6 +106,7 @@ async def create_profile(
         verify_target_database=(profile_data.verify_target_database or "").strip() or None,
         verify_target_username=(profile_data.verify_target_username or "").strip() or None,
         verify_target_password_encrypted=verify_pwd_enc,
+        heartbeat_url_encrypted=heartbeat_enc,
     )
     db.add(db_profile)
     db.commit()
@@ -118,19 +135,23 @@ async def create_profile(
 
 @router.get("", response_model=List[BackupProfileResponse])
 async def list_profiles(
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    enforce_scope(request, "profiles:read")
     profiles = db.query(BackupProfile).filter(BackupProfile.user_id == current_user.id).all()
     return [_serialize_profile(p) for p in profiles]
 
 
 @router.get("/{profile_id}", response_model=BackupProfileResponse)
 async def get_profile(
+    request: Request,
     profile_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    enforce_scope(request, "profiles:read")
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
         BackupProfile.user_id == current_user.id,
@@ -142,11 +163,13 @@ async def get_profile(
 
 @router.put("/{profile_id}", response_model=BackupProfileResponse)
 async def update_profile(
+    request: Request,
     profile_id: int,
     profile_data: BackupProfileUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    enforce_scope(request, "profiles:write")
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == profile_id,
         BackupProfile.user_id == current_user.id,
@@ -156,6 +179,7 @@ async def update_profile(
 
     update_data = profile_data.model_dump(exclude_unset=True)
     clear_verify_target = bool(update_data.pop("clear_verify_target", False))
+    clear_heartbeat = bool(update_data.pop("clear_heartbeat", False))
 
     if "schedule_cron" in update_data:
         _validate_cron(update_data["schedule_cron"])
@@ -182,6 +206,18 @@ async def update_profile(
         raw_vpwd = update_data.pop("verify_target_password")
         if raw_vpwd:
             update_data["verify_target_password_encrypted"] = encrypt_password(raw_vpwd)
+
+    if clear_heartbeat:
+        update_data["heartbeat_url_encrypted"] = None
+        update_data.pop("heartbeat_url", None)
+    elif "heartbeat_url" in update_data:
+        raw_hb = (update_data.pop("heartbeat_url") or "").strip()
+        if raw_hb:
+            try:
+                hb_url = validate_heartbeat_url(raw_hb)
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            update_data["heartbeat_url_encrypted"] = encrypt_password(hb_url)
 
     for key in ("verify_target_host", "verify_target_database", "verify_target_username"):
         if key in update_data and isinstance(update_data[key], str):
@@ -222,10 +258,12 @@ async def update_profile(
 
 @router.delete("/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_profile(
+    request: Request,
     profile_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    enforce_scope(request, "profiles:write")
     from app.services.backup_service import storage_service
 
     profile = db.query(BackupProfile).filter(

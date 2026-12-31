@@ -7,9 +7,10 @@ import {
   ChevronRight,
   ChevronDown,
   ChevronUp,
+  Download,
   Loader2,
 } from 'lucide-react';
-import { getAuditLogs } from '../api';
+import { getAuditLogs, exportAuditLogs } from '../api';
 import { formatDateTime, formatRelativeTime } from '../utils';
 
 function actionBadgeClass(action) {
@@ -27,7 +28,31 @@ function AuditLog() {
   const [resourceType, setResourceType] = useState('all');
   const [page, setPage] = useState(1);
   const [expandedId, setExpandedId] = useState(null);
+  const [exporting, setExporting] = useState(null);
   const pageSize = 25;
+
+  const handleExport = async (format) => {
+    setExporting(format);
+    try {
+      const res = await exportAuditLogs({ format, resourceType, search });
+      const blob = new Blob([res.data], {
+        type: format === 'json' ? 'application/json' : 'text/csv;charset=utf-8;',
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `safedump-audit-log.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      toast.success(`Exported audit log (${format.toUpperCase()})`);
+    } catch {
+      toast.error(`Failed to export ${format.toUpperCase()}`);
+    } finally {
+      setExporting(null);
+    }
+  };
 
   const loadLogs = useCallback(async () => {
     try {
@@ -69,6 +94,26 @@ function AuditLog() {
           <p className="page-subtitle">
             Track profile changes, backups, restores, scheduled verifications, and retention cleanups.
           </p>
+        </div>
+        <div className="page-header-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={exporting !== null}
+            onClick={() => handleExport('csv')}
+          >
+            {exporting === 'csv' ? <Loader2 size={13} className="spinner" /> : <Download size={13} />}
+            Export CSV
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={exporting !== null}
+            onClick={() => handleExport('json')}
+          >
+            {exporting === 'json' ? <Loader2 size={13} className="spinner" /> : <Download size={13} />}
+            Export JSON
+          </button>
         </div>
       </div>
 

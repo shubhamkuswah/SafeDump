@@ -88,6 +88,7 @@ class BackupProfileCreate(BaseModel):
     verify_target_database: Optional[str] = None
     verify_target_username: Optional[str] = None
     verify_target_password: Optional[str] = None
+    heartbeat_url: Optional[str] = Field(default=None, max_length=1024)
 
 
 class BackupProfileUpdate(BaseModel):
@@ -110,6 +111,8 @@ class BackupProfileUpdate(BaseModel):
     verify_target_username: Optional[str] = None
     verify_target_password: Optional[str] = None
     clear_verify_target: bool = False
+    heartbeat_url: Optional[str] = Field(default=None, max_length=1024)
+    clear_heartbeat: bool = False
 
 
 class TestConnectionRequest(BaseModel):
@@ -144,6 +147,8 @@ class BackupProfileResponse(BaseModel):
     verify_target_database: Optional[str] = None
     verify_target_username: Optional[str] = None
     verify_target_password_configured: bool = False
+    heartbeat_configured: bool = False
+    heartbeat_url_preview: Optional[str] = None
     is_paused: bool
     created_at: datetime
     updated_at: datetime
@@ -310,3 +315,30 @@ class RetentionPreviewResponse(BaseModel):
     total_backups: int = 0
     total_bytes: int = 0
     profiles: List[RetentionProfilePreview] = Field(default_factory=list)
+
+
+class RetentionCleanupResponse(BaseModel):
+    deleted_count: int = 0
+    freed_bytes: int = 0
+    profiles_cleaned: int = 0
+
+
+class ApiTokenCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    scopes: List[str] = Field(default_factory=lambda: ["backups:read", "backups:write", "profiles:read"])
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+
+class ApiTokenResponse(BaseModel):
+    id: int
+    name: str
+    token_prefix: str
+    scopes: List[str]
+    expires_at: Optional[datetime] = None
+    last_used_at: Optional[datetime] = None
+    revoked_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class ApiTokenCreatedResponse(ApiTokenResponse):
+    token: str  # Shown once upon creation

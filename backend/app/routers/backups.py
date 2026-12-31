@@ -4,12 +4,12 @@ import os
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import String, cast, or_
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user
+from app.auth import enforce_scope, get_current_user
 from app.config import settings
 from app.database import get_db
 from app.models import Backup, BackupProfile, BackupStatus, User
@@ -21,6 +21,7 @@ from app.schemas import (
     DryRunRestoreRequest,
     DryRunRestoreResponse,
     PaginatedResponse,
+    RetentionCleanupResponse,
     RetentionPreviewResponse,
 )
 from app.services.alert_service import alert_service
@@ -42,12 +43,14 @@ def perform_backup_task(backup_id: int) -> None:
 
 @router.post("", response_model=BackupResponse, status_code=status.HTTP_201_CREATED)
 async def create_backup(
+    request: Request,
     backup_data: BackupCreate,
     background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Create a new backup job (picked up by the worker container or in-process in dev)."""
+    enforce_scope(request, "backups:write")
     profile = db.query(BackupProfile).filter(
         BackupProfile.id == backup_data.profile_id,
         BackupProfile.user_id == current_user.id,
@@ -80,11 +83,13 @@ async def create_backup(
 
 @router.get("/retention-preview", response_model=RetentionPreviewResponse)
 async def retention_preview(
+    request: Request,
     profile_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Preview which completed backups would be deleted by the next retention cleanup."""
+    enforce_scope(request, "backups:read")
     if profile_id is not None:
         prof = db.query(BackupProfile).filter(
             BackupProfile.id == profile_id,
@@ -95,8 +100,80 @@ async def retention_preview(
     return get_retention_candidates(db, user_id=current_user.id, profile_id=profile_id)
 
 
+@router.post("/retention-cleanup", response_model=RetentionCleanupResponse)
+async def run_retention_cleanup(
+    request: Request,
+    profile_id: Optional[int] = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Manually execute retention cleanup for backups past their retention window."""
+    enforce_scope(request, "backups:write")
+    if profile_id is not None:
+        prof = db.query(BackupProfile).filter(
+            BackupProfile.id == profile_id,
+            BackupProfile.user_id == current_user.id,
+        ).first()
+        if not prof:
+            raise HTTPException(status_code=404, detail="Profile not found")
+
+    preview = get_retention_candidates(db, user_id=current_user.id, profile_id=profile_id)
+    deleted_count = 0
+    freed_bytes = 0
+    profiles_cleaned = 0
+
+    for prof_info in preview["profiles"]:
+        if not prof_info["candidates"]:
+            continue
+        prof_deleted = 0
+        prof_bytes = 0
+        for cand in prof_info["candidates"]:
+            backup = db.query(Backup).filter(Backup.id == cand["id"]).first()
+            if not backup:
+                continue
+            if backup.file_path:
+                try:
+                    backup_service.storage.delete_file(backup.file_path)
+                except Exception as exc:
+                    logger.warning("Failed to delete object '%s' during manual cleanup: %s", backup.file_path, exc)
+            size = int(backup.file_size or 0)
+            prof_bytes += size
+            freed_bytes += size
+            db.delete(backup)
+            deleted_count += 1
+            prof_deleted += 1
+        db.commit()
+        if prof_deleted > 0:
+            profiles_cleaned += 1
+            log_audit(
+                db,
+                action="retention.cleanup",
+                resource_type="retention",
+                resource_id=prof_info["profile_id"],
+                user=current_user,
+                summary=(
+                    f"Manual retention cleanup deleted {prof_deleted} backup(s) for "
+                    f"'{prof_info['profile_name']}' ({prof_bytes} bytes freed)"
+                ),
+                details={
+                    "manual": True,
+                    "profile_id": prof_info["profile_id"],
+                    "retention_days": prof_info["retention_days"],
+                    "deleted_count": prof_deleted,
+                    "freed_bytes": prof_bytes,
+                },
+            )
+
+    return RetentionCleanupResponse(
+        deleted_count=deleted_count,
+        freed_bytes=freed_bytes,
+        profiles_cleaned=profiles_cleaned,
+    )
+
+
 @router.get("", response_model=PaginatedResponse[BackupResponse])
 async def list_backups(
+    request: Request,
     profile_id: Optional[int] = None,
     status_filter: Optional[BackupStatus] = Query(default=None, alias="status"),
     search: Optional[str] = None,
@@ -106,6 +183,7 @@ async def list_backups(
     db: Session = Depends(get_db),
 ):
     """List all backups with pagination and server-side filtering."""
+    enforce_scope(request, "backups:read")
     query = db.query(Backup).join(BackupProfile).filter(
         BackupProfile.user_id == current_user.id
     )
@@ -139,11 +217,13 @@ async def list_backups(
 
 @router.get("/{backup_id}", response_model=BackupResponse)
 async def get_backup(
+    request: Request,
     backup_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Get a specific backup."""
+    enforce_scope(request, "backups:read")
     backup = db.query(Backup).join(BackupProfile).filter(
         Backup.id == backup_id,
         BackupProfile.user_id == current_user.id,
@@ -387,11 +467,13 @@ async def update_backup_notes(
 
 @router.delete("/{backup_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_backup(
+    request: Request,
     backup_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Delete a backup and its stored file."""
+    enforce_scope(request, "backups:write")
     backup = db.query(Backup).join(BackupProfile).filter(
         Backup.id == backup_id,
         BackupProfile.user_id == current_user.id,

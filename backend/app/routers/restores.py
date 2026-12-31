@@ -1,9 +1,9 @@
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
-from app.auth import encrypt_password, get_current_user
+from app.auth import encrypt_password, enforce_scope, get_current_user
 from app.config import settings
 from app.database import get_db
 from app.models import Backup, BackupProfile, BackupStatus, Restore, RestoreStatus, User
@@ -21,12 +21,14 @@ def perform_restore_task(restore_id: int) -> None:
 
 @router.post("", response_model=RestoreResponse, status_code=status.HTTP_201_CREATED)
 async def create_restore(
+    request: Request,
     restore_data: RestoreCreate,
     background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Create a new restore job (picked up by the worker container or in-process in dev)."""
+    enforce_scope(request, "restores:write")
     backup = db.query(Backup).join(BackupProfile).filter(
         Backup.id == restore_data.backup_id,
         BackupProfile.user_id == current_user.id,

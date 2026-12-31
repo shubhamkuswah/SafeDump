@@ -4,6 +4,15 @@ All notable changes to SafeDump will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-12-31
+
+### Added
+- **Prometheus `/metrics` & Grafana dashboard:** Added zero-dependency `GET /metrics` exposition endpoint (`backend/app/routers/metrics.py`) with optional `METRICS_TOKEN` bearer auth (plus JWT / `metrics:read` API token support), exporting backup/restore status counts, queue depth, stored bytes, profile freshness timestamps, size, and dry-run pass state. Shipped ready-to-import `docs/grafana-dashboard.json`.
+- **Healthchecks.io / Uptime Kuma dead-man's switch:** Added Fernet-encrypted per-profile `heartbeat_url_encrypted` (`backend/app/services/heartbeat_service.py`, Alembic revision `0006_v080_features`) with masked preview, Healthchecks `/fail` and Uptime Kuma `?status=down` adaptation, and automatic pings from `safedump-worker` after backup completion or failure.
+- **Scoped API tokens (`sfd_…`):** Added `api_tokens` table (SHA-256 hashed at rest, plaintext returned once, optional expiry, instant revocation, `last_used_at` tracking), `POST/GET/DELETE /api/tokens`, least-privilege scope enforcement (`backups:read`, `backups:write`, `profiles:read`, `profiles:write`, `restores:write`, `audit:read`, `metrics:read`), and an **API Tokens** management panel in **Settings**.
+- **Manual retention cleanup:** Added `POST /api/backups/retention-cleanup` and a confirmed **Run cleanup now** button inside the Retention Preview modal on **Backups**, recording deletions in the audit log.
+- **Audit log CSV/JSON export:** Added `GET /api/audit/export?format=csv|json` with formula-injection neutralization and **Export CSV** / **Export JSON** buttons on `/audit`.
+
 ## [0.7.0] - 2026-12-31
 
 ### Added

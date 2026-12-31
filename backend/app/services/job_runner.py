@@ -15,6 +15,7 @@ from app.models import Backup, BackupProfile, BackupStatus, Restore, RestoreStat
 from app.services.alert_service import alert_service
 from app.services.audit_service import log_audit
 from app.services.backup_service import backup_service
+from app.services.heartbeat_service import send_heartbeat_ping
 from app.services.restore_service import restore_service
 
 logger = logging.getLogger(__name__)
@@ -85,12 +86,25 @@ def execute_backup_job(backup_id: int) -> None:
 
             if getattr(profile, "auto_verify", True):
                 restore_service.run_auto_verify(db, backup, profile)
+
+            if profile.heartbeat_url_encrypted:
+                try:
+                    hb_url = decrypt_password(profile.heartbeat_url_encrypted)
+                    send_heartbeat_ping(hb_url, success=True)
+                except Exception as hb_exc:
+                    logger.warning("Failed to decrypt/ping heartbeat for profile %d: %s", profile.id, hb_exc)
         except Exception as e:
             logger.exception("Backup %d failed", backup_id)
             backup.status = BackupStatus.FAILED
             backup.error_message = str(e)
             backup.completed_at = datetime.now(timezone.utc)
             db.commit()
+            if profile.heartbeat_url_encrypted:
+                try:
+                    hb_url = decrypt_password(profile.heartbeat_url_encrypted)
+                    send_heartbeat_ping(hb_url, success=False, error=str(e)[:200])
+                except Exception as hb_exc:
+                    logger.warning("Failed to decrypt/ping failure heartbeat for profile %d: %s", profile.id, hb_exc)
             alert_service.send_user_alert(
                 db=db,
                 user_id=profile.user_id,

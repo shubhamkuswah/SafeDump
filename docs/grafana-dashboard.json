@@ -1,0 +1,79 @@
+{
+  "title": "SafeDump Overview",
+  "uid": "safedump-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["safedump", "backups", "database"],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Completed Backups",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "safedump_backups_total{status=\"completed\"}", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Failed Backups",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "safedump_backups_total{status=\"failed\"}", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Stored Bytes",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [{ "expr": "safedump_storage_bytes_total", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Worker Queue (Pending / Running)",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        { "expr": "safedump_worker_queue_jobs{state=\"pending\"}", "legendFormat": "pending", "refId": "A" },
+        { "expr": "safedump_worker_queue_jobs{state=\"running\"}", "legendFormat": "running", "refId": "B" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Profile Last Backup Status",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        { "expr": "safedump_profile_last_backup_success", "format": "table", "instant": true, "refId": "A" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Backup Age (Seconds)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        {
+          "expr": "time() - safedump_profile_last_backup_timestamp_seconds",
+          "legendFormat": "{{profile_name}} ({{database_type}})",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Latest Backup Size by Profile",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [
+        {
+          "expr": "safedump_profile_last_backup_size_bytes",
+          "legendFormat": "{{profile_name}} ({{database_type}})",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

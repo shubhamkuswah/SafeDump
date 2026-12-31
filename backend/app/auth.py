@@ -1,20 +1,32 @@
 import base64
 import hashlib
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import jwt
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import User
+from app.models import ApiToken, User
 from app.schemas import TokenData
+
+API_TOKEN_PREFIX = "sfd_"
+ALLOWED_API_SCOPES = (
+    "backups:read",
+    "backups:write",
+    "profiles:read",
+    "profiles:write",
+    "restores:write",
+    "audit:read",
+    "metrics:read",
+)
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +80,20 @@ def get_user_by_email(db: Session, email: str) -> Optional[User]:
     return db.query(User).filter(User.email == email).first()
 
 
+def hash_api_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def generate_api_token() -> tuple[str, str, str]:
+    """Generate a high-entropy API token. Returns (plaintext, display_prefix, sha256_hash)."""
+    secret = secrets.token_urlsafe(32)
+    full = f"{API_TOKEN_PREFIX}{secret}"
+    prefix = full[:12]
+    return full, prefix, hash_api_token(full)
+
+
 async def get_current_user(
+    request: Request,
     token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
 ) -> User:
@@ -77,6 +102,32 @@ async def get_current_user(
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+    if token.startswith(API_TOKEN_PREFIX):
+        digest = hash_api_token(token)
+        api_token = (
+            db.query(ApiToken)
+            .filter(ApiToken.token_hash == digest, ApiToken.revoked_at.is_(None))
+            .first()
+        )
+        if api_token is None:
+            raise credentials_exception
+        if api_token.expires_at is not None:
+            exp = api_token.expires_at
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=timezone.utc)
+            if exp < datetime.now(timezone.utc):
+                raise credentials_exception
+        user = db.query(User).filter(User.id == api_token.user_id).first()
+        if user is None:
+            raise credentials_exception
+        api_token.last_used_at = datetime.now(timezone.utc)
+        db.commit()
+        scopes = {s.strip() for s in (api_token.scopes or "").split(",") if s.strip()}
+        request.state.api_token_scopes = scopes
+        request.state.api_token_id = api_token.id
+        return user
+
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         username: Optional[str] = payload.get("sub")
@@ -89,7 +140,22 @@ async def get_current_user(
     user = get_user_by_username(db, username=token_data.username)
     if user is None:
         raise credentials_exception
+    request.state.api_token_scopes = None
+    request.state.api_token_id = None
     return user
+
+
+def enforce_scope(request: Request, required_scope: str) -> None:
+    """Allow full access for JWT sessions; enforce scopes when authenticated via API token."""
+    scopes = getattr(request.state, "api_token_scopes", None)
+    if scopes is None:
+        return
+    if "*" in scopes or required_scope in scopes:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"API token is missing required scope: '{required_scope}'",
+    )
 
 
 def encrypt_password(password: str) -> str:

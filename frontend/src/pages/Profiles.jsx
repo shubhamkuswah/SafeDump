@@ -65,6 +65,8 @@ const EMPTY_FORM = {
   verify_target_username: '',
   verify_target_password: '',
   clear_verify_target: false,
+  heartbeat_url: '',
+  clear_heartbeat: false,
 };
 
 function detectScheduleType(cron) {
@@ -144,6 +146,8 @@ function Profiles() {
       verify_target_username: profile.verify_target_username || '',
       verify_target_password: '',
       clear_verify_target: false,
+      heartbeat_url: '',
+      clear_heartbeat: false,
     });
     setConnectionResult(null);
     setDrawerOpen(true);
@@ -369,6 +373,9 @@ function Profiles() {
                     )}
                     {profile.verify_schedule_cron && (
                       <span className="badge badge-info">Scheduled test</span>
+                    )}
+                    {profile.heartbeat_configured && (
+                      <span className="badge badge-info">Heartbeat</span>
                     )}
                     {profile.is_paused && <span className="badge badge-warning">Paused</span>}
                   </div>
@@ -899,6 +906,41 @@ function Profiles() {
                         </button>
                       )}
                     </>
+                  )}
+                </div>
+
+                {/* Dead-Man's Switch / Heartbeat URL */}
+                <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4 }}>
+                    Dead-Man&apos;s Switch / Heartbeat <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(optional)</span>
+                  </div>
+                  <p className="field-hint" style={{ marginBottom: 10 }}>
+                    Ping a Healthchecks.io (<span className="mono">/fail</span> on error), Uptime Kuma (<span className="mono">/api/push/…</span>), or generic push URL after backups. Encrypted at rest.
+                  </p>
+                  <div className="field" style={{ marginBottom: 6 }}>
+                    <label className="field-label" htmlFor="pf-hb">Push URL</label>
+                    <input
+                      id="pf-hb"
+                      type="url"
+                      className="input mono"
+                      value={formData.heartbeat_url}
+                      onChange={(e) => setFormData({ ...formData, heartbeat_url: e.target.value, clear_heartbeat: false })}
+                      placeholder={
+                        editingProfile?.heartbeat_configured
+                          ? `Saved (${editingProfile.heartbeat_url_preview}) — paste to replace…`
+                          : 'https://hc-ping.com/your-uuid'
+                      }
+                    />
+                  </div>
+                  {editingProfile?.heartbeat_configured && !formData.clear_heartbeat && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: 'var(--danger-text)', paddingLeft: 0 }}
+                      onClick={() => setFormData({ ...formData, heartbeat_url: '', clear_heartbeat: true })}
+                    >
+                      Remove saved heartbeat URL
+                    </button>
                   )}
                 </div>
               </div>

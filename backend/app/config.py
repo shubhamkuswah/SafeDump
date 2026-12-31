@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     # Security
     SECRET_KEY: str = "your-secret-key-change-in-production"
     ENCRYPTION_KEY: str = ""  # Fernet key (recommended in production)
+    METRICS_TOKEN: str = ""  # Optional bearer token for Prometheus /metrics scraping
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480  # 8 hours
 

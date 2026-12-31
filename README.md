@@ -36,7 +36,10 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 ### Implemented
 - **Multi-database backups & restores:** PostgreSQL **14–17 auto-version-matched** (`pg_dump`/`pg_restore`/`psql`), MySQL, MariaDB (`mysqldump`/`mysql`), **MongoDB** (`mongodump`/`mongorestore` with mode-0600 password config & BSON archive header inspection), **Redis** (zero-dependency RESP2 `DUMP`/`PTTL` portable snapshots — works even when `--rdb` replication is disabled), and **SQLite** (online backup API + `PRAGMA integrity_check` + atomic restore)
 - **Automatic & scheduled dry-run verification:** Per-profile **Auto-verify** (enabled by default) validates backups right after creation, plus optional **scheduled dry-run verification** (`verify_schedule_cron`) running in `safedump-worker` against either the archive or a configured scratch database target
-- **Audit log & retention preview:** Persistent `/audit` timeline tracking profile changes, backups, restores, verifications, alert updates, and retention cleanups, plus a read-only **Retention Preview** modal showing exactly which backups the next 03:00 UTC cleanup will delete and how much space will be freed
+- **Observability & dead-man's switch:** Zero-dependency Prometheus `/metrics` endpoint (with optional `METRICS_TOKEN` auth and ready-to-import [grafana-dashboard.json](docs/grafana-dashboard.json)) plus encrypted per-profile **Healthchecks.io / Uptime Kuma** push heartbeat URLs
+- **Scoped API tokens:** Generate revocable `sfd_…` bearer tokens in **Settings** (SHA-256 hashed at rest, shown once, least-privilege scopes like `backups:write` and `metrics:read`) for CI/CD pre-deploy backups
+- **Audit log & retention controls:** Persistent `/audit` timeline with **CSV/JSON export**, plus a **Retention Preview** modal with one-click **Run cleanup now**
+- **Alembic migrations:** Versioned database migrations (`0001`–`0006`) alongside zero-friction startup bootstrap
 - **S3-compatible storage:** Local MinIO via `cgr.dev/chainguard/minio` (default Docker profile) or AWS S3 / S3-compatible providers
 - **Streaming dump-level encryption:** Optional per-profile **AES-256-GCM** chunked authenticated encryption (`SFDENC01`, HKDF-SHA256 per-file keys, constant ~64 KiB RAM overhead, on-the-fly decrypted downloads with `?raw=true` option)
 - **Dry-run / test-restore verification:** One-click structural archive validation, plus optional live scratch-DB test restore with table/collection count checks and safety guardrails
@@ -46,7 +49,6 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 - **Credential security:** Fernet authenticated encryption for stored database credentials, transient encrypted restore passwords cleared after completion, and `MYSQL_PWD` env-based auth (no CLI password arguments)
 - **Web UI & REST API:** React + Vite 7 UI, JWT auth, server-side backup search/filtering/pagination, inline notes, profile cloning, connection testing, restore history, and authenticated system health monitoring
 - **Dedicated background worker & multi-worker scaling:** `safedump-worker` runs cron scheduling (single leader via PostgreSQL advisory lock), daily retention cleanup, and queued backup/restore execution (`SELECT ... FOR UPDATE SKIP LOCKED`), allowing `safedump-api` to scale safely to multiple workers (`--workers 2` in prod) with no Redis/Celery required
-- **Alembic migrations:** Versioned database migrations (`0001`–`0005`) alongside zero-friction startup bootstrap
 
 ### Roadmap
 - Ephemeral Docker container auto-provisioning for zero-config live test restores

@@ -73,6 +73,7 @@ services:
       SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
       SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:4100}
     extra_hosts:
       - "host.docker.internal:host-gateway"

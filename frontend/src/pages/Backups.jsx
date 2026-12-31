@@ -33,6 +33,7 @@ import {
   dryRunRestore,
   updateBackupNotes,
   getRetentionPreview,
+  runRetentionCleanup,
 } from '../api';
 import { StatusBadge } from '../components/StatusBadge';
 import ConfirmModal from '../components/ConfirmModal';
@@ -105,6 +106,8 @@ function Backups() {
   const [retentionOpen, setRetentionOpen] = useState(false);
   const [retentionLoading, setRetentionLoading] = useState(false);
   const [retentionData, setRetentionData] = useState(null);
+  const [cleanupConfirmOpen, setCleanupConfirmOpen] = useState(false);
+  const [runningCleanup, setRunningCleanup] = useState(false);
 
   const menuContainerRef = useRef(null);
 
@@ -223,6 +226,23 @@ function Backups() {
       toast.error('Failed to load retention preview');
     } finally {
       setRetentionLoading(false);
+    }
+  };
+
+  const handleConfirmCleanup = async () => {
+    setRunningCleanup(true);
+    try {
+      const res = await runRetentionCleanup(profileFilter);
+      toast.success(
+        `Cleaned up ${res.data.deleted_count} backup(s), freeing ${formatBytes(res.data.freed_bytes)}`
+      );
+      setCleanupConfirmOpen(false);
+      await openRetentionPreview();
+      loadData();
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Retention cleanup failed');
+    } finally {
+      setRunningCleanup(false);
     }
   };
 
@@ -1100,6 +1120,17 @@ function Backups() {
               ) : null}
             </div>
             <div className="modal-footer">
+              {retentionData && retentionData.total_backups > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  style={{ marginRight: 'auto' }}
+                  onClick={() => setCleanupConfirmOpen(true)}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  Run cleanup now ({retentionData.total_backups})
+                </button>
+              )}
               <button type="button" className="btn btn-secondary" onClick={() => setRetentionOpen(false)}>
                 Close
               </button>
@@ -1107,6 +1138,20 @@ function Backups() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={cleanupConfirmOpen}
+        title="Run retention cleanup now?"
+        description={
+          retentionData
+            ? `This will permanently delete ${retentionData.total_backups} expired backup(s) (${formatBytes(retentionData.total_bytes)}) from object storage and metadata.`
+            : ''
+        }
+        confirmLabel="Delete expired backups"
+        loading={runningCleanup}
+        onConfirm={handleConfirmCleanup}
+        onCancel={() => setCleanupConfirmOpen(false)}
+      />
     </div>
   );
 }
