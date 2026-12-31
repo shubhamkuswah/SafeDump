@@ -9,9 +9,10 @@ from cryptography.fernet import Fernet
 
 from app.auth import decrypt_password, encrypt_password
 from app.config import Settings
-from app.services.alert_service import _format_webhook_payload
+from app.services.alert_service import _format_webhook_payload, classify_webhook_type, mask_webhook_url
 from app.services.backup_service import compute_file_sha256
 from app.services.encryption_service import decrypt_file, decrypt_stream, encrypt_file
+from app.services.mongo_helper import MONGO_ARCHIVE_MAGIC, parse_mongo_archive_summary
 from app.services.pg_client import parse_server_major_version, select_pg_binary
 from app.services.restore_service import (
     has_fatal_pg_restore_error,
@@ -208,3 +209,39 @@ def test_pg_client_version_selection(monkeypatch):
     assert select_pg_binary("pg_dump", 13) == "/usr/lib/postgresql/14/bin/pg_dump"
     # Unknown server version -> pick highest installed
     assert select_pg_binary("pg_restore", None) == "/usr/lib/postgresql/17/bin/pg_restore"
+
+
+def test_mongo_archive_parser_and_alert_masking():
+    import struct
+
+    from bson import encode as bson_encode
+
+    prelude = bson_encode({"version": "0.1"})
+    coll_meta = bson_encode({"db": "shop", "collection": "users"})
+    terminator = struct.pack("<i", -1)
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".archive") as tmp:
+        tmp.write(MONGO_ARCHIVE_MAGIC + prelude + coll_meta + terminator)
+        archive_path = tmp.name
+
+    try:
+        summary = parse_mongo_archive_summary(archive_path)
+        assert summary["valid"] is True
+        assert summary["databases"] == 1
+        assert summary["collections"] == 1
+        assert summary["tables"] == 1
+    finally:
+        os.remove(archive_path)
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".archive") as bad_tmp:
+        bad_tmp.write(b"NOT_A_MONGO_ARCHIVE")
+        bad_path = bad_tmp.name
+    try:
+        bad_summary = parse_mongo_archive_summary(bad_path)
+        assert bad_summary["valid"] is False
+    finally:
+        os.remove(bad_path)
+
+    assert mask_webhook_url("https://hooks.slack.com/services/T0/B0/SECRET") == "https://hooks.slack.com/…"
+    assert classify_webhook_type("https://hooks.slack.com/services/T0/B0/SECRET") == "Slack webhook"
+    assert classify_webhook_type("https://discord.com/api/webhooks/1/tok") == "Discord webhook"

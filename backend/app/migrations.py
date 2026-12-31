@@ -55,6 +55,13 @@ def run_migrations():
         """,
     ]
 
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        try:
+            # SQLAlchemy stores Python Enum member names (UPPERCASE) in PostgreSQL.
+            conn.execute(text("ALTER TYPE databasetype ADD VALUE IF NOT EXISTS 'MONGODB';"))
+        except Exception as e:
+            logger.warning("Enum migration skipped or failed: %s", e)
+
     with engine.connect() as conn:
         for stmt in statements:
             try:

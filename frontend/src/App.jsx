@@ -8,6 +8,7 @@ import Dashboard from './pages/Dashboard';
 import Profiles from './pages/Profiles';
 import Backups from './pages/Backups';
 import Restores from './pages/Restores';
+import Settings from './pages/Settings';
 import Navigation from './components/Navigation';
 
 const AuthContext = createContext(null);
@@ -104,6 +105,18 @@ function App() {
                 token ? (
                   <ProtectedLayout>
                     <Restores />
+                  </ProtectedLayout>
+                ) : (
+                  <Navigate to="/login" />
+                )
+              }
+            />
+            <Route
+              path="/settings"
+              element={
+                token ? (
+                  <ProtectedLayout>
+                    <Settings />
                   </ProtectedLayout>
                 ) : (
                   <Navigate to="/login" />

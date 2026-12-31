@@ -179,7 +179,12 @@ function Backups() {
     setRestoreBackup(backup);
     setRestoreData({
       target_host: '',
-      target_port: src?.database_type === 'postgresql' ? 5432 : 3306,
+      target_port:
+        src?.database_type === 'postgresql'
+          ? 5432
+          : src?.database_type === 'mongodb'
+          ? 27017
+          : 3306,
       target_database: '',
       target_username: '',
       target_password: '',

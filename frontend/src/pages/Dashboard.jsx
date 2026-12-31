@@ -213,7 +213,7 @@ function Dashboard() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 500, fontSize: 13.5 }}>Connect a database profile</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Add PostgreSQL, MySQL, or MariaDB credentials and enable AES-256-GCM encryption.
+                    Add PostgreSQL, MySQL, MariaDB, or MongoDB credentials and enable AES-256-GCM encryption.
                   </div>
                 </div>
                 {!hasProfile && (
@@ -250,10 +250,15 @@ function Dashboard() {
                 />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 500, fontSize: 13.5 }}>Configure failure alerts (optional)</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Set <span className="mono">ALERT_WEBHOOK_URL</span> or <span className="mono">SMTP_*</span> in <span className="mono">.env</span> for instant failure notifications.
-                  </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Configure a Slack, Discord, or custom webhook URL (or email) in Settings.
                 </div>
+              </div>
+              {!hasAlerts && (
+                <Link to="/settings" className="btn btn-secondary btn-sm">
+                  Configure <ArrowRight size={13} aria-hidden="true" />
+                </Link>
+              )}
               </div>
             </div>
           </div>
@@ -315,7 +320,7 @@ function Dashboard() {
                 : 'Set ALERT_WEBHOOK_URL (Slack/Discord) or SMTP_* in .env to get notified on failures.'}
             </p>
           </div>
-          <div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -325,6 +330,9 @@ function Dashboard() {
               {testingAlert ? <Loader2 size={13} className="spinner" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />}
               Send test alert
             </button>
+            <Link to="/settings" className="btn btn-ghost btn-sm">
+              Configure
+            </Link>
           </div>
         </div>
       </div>

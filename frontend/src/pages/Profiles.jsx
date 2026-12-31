@@ -142,9 +142,10 @@ function Profiles() {
   };
 
   const handleDbTypeChange = (database_type) => {
-    const defaultPort = database_type === 'postgresql' ? 5432 : 3306;
+    const defaultPort =
+      database_type === 'postgresql' ? 5432 : database_type === 'mongodb' ? 27017 : 3306;
     const shouldSwapPort =
-      formData.port === 5432 || formData.port === 3306 || !formData.port;
+      formData.port === 5432 || formData.port === 3306 || formData.port === 27017 || !formData.port;
     setFormData({
       ...formData,
       database_type,
@@ -301,7 +302,7 @@ function Profiles() {
             </div>
             <div className="empty-title">No backup profiles yet</div>
             <p className="empty-desc">
-              Connect a PostgreSQL, MySQL, or MariaDB database to schedule automated, encrypted backups.
+              Connect a PostgreSQL, MySQL, MariaDB, or MongoDB database to schedule automated, encrypted backups.
             </p>
             <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
               <Plus size={14} aria-hidden="true" />
@@ -474,6 +475,7 @@ function Profiles() {
                       <option value="postgresql">PostgreSQL</option>
                       <option value="mysql">MySQL</option>
                       <option value="mariadb">MariaDB</option>
+                      <option value="mongodb">MongoDB</option>
                     </select>
                   </div>
                 </div>

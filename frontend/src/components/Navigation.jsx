@@ -6,6 +6,7 @@ import {
   Database,
   Archive,
   RotateCcw,
+  Settings,
   LogOut,
   Sun,
   Moon,
@@ -20,6 +21,7 @@ const NAV_ITEMS = [
   { to: '/profiles', label: 'Profiles', icon: Database },
   { to: '/backups', label: 'Backups', icon: Archive },
   { to: '/restores', label: 'Restores', icon: RotateCcw },
+  { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
 function Navigation({ children }) {
@@ -73,7 +75,7 @@ function Navigation({ children }) {
             <ShieldCheck size={17} strokeWidth={2.4} />
           </span>
           <span className="brand-name">SafeDump</span>
-          <span className="brand-version">v0.4</span>
+          <span className="brand-version">v0.5</span>
           <button
             type="button"
             className="btn btn-ghost btn-icon"

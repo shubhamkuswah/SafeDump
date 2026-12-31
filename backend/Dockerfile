@@ -1,10 +1,16 @@
+FROM mongo:8 AS mongo-tools
+
 FROM python:3.12-slim
 
-# Install PostgreSQL 14-17 client tools and MariaDB/MySQL client tools
+# Copy mongodump & mongorestore from official mongo:8 image (multi-arch, pinned major)
+COPY --from=mongo-tools /usr/bin/mongodump /usr/bin/mongorestore /usr/local/bin/
+
+# Install PostgreSQL 14-17 client tools, MariaDB/MySQL client tools, and krb5 runtime for mongo tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     gnupg \
+    libgssapi-krb5-2 \
     default-mysql-client \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \

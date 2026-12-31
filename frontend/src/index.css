@@ -705,6 +705,12 @@ a:hover {
   color: var(--violet);
 }
 
+.db-chip.mongodb {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.3);
+  color: var(--accent-text);
+}
+
 /* ─── Tables ─────────────────────────────────────────────────────────────── */
 .table-wrap {
   width: 100%;

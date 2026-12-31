@@ -17,6 +17,7 @@ from app.schemas import (
     BackupProfileUpdate,
     TestConnectionRequest,
 )
+from app.services.mongo_helper import test_mongo_connection
 from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
 
 logger = logging.getLogger(__name__)
@@ -254,6 +255,15 @@ async def test_connection(
             if result.returncode == 0:
                 return {"success": True, "message": "Connection successful"}
             return {"success": False, "message": f"Connection failed: {result.stderr.strip()}"}
+
+        if profile_data.database_type == DatabaseType.MONGODB:
+            return test_mongo_connection(
+                profile_data.host,
+                profile_data.port,
+                profile_data.database_name,
+                profile_data.username,
+                password,
+            )
 
         return {"success": False, "message": f"Unsupported database type: {profile_data.database_type}"}
     except subprocess.TimeoutExpired:

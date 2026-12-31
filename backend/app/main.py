@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="SafeDump API",
     description="Automated, verified database backup and restore platform",
-    version="0.4.0",
+    version="0.5.0",
     lifespan=lifespan,
 )
 
@@ -51,7 +51,7 @@ app.include_router(health.router)
 async def root():
     return {
         "message": "SafeDump API",
-        "version": "0.4.0",
+        "version": "0.5.0",
         "docs": "/docs",
     }
 

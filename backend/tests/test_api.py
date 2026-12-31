@@ -189,6 +189,52 @@ def test_profile_lifecycle_and_backup_filters(client: TestClient):
     alert_test = client.post("/api/alerts/test", headers=headers)
     assert alert_test.status_code == 200
 
+    # Per-user alert settings save, mask webhook, and clear
+    save_alerts = client.put(
+        "/api/alerts/settings",
+        headers=headers,
+        json={
+            "webhook_enabled": True,
+            "webhook_url": "https://hooks.slack.com/services/T123/B456/SECRETTOKEN",
+            "email_enabled": True,
+            "alert_email_to": "ops@example.com",
+            "notify_on_backup_failure": True,
+            "notify_on_restore_failure": False,
+            "notify_on_verify_failure": True,
+        },
+    )
+    assert save_alerts.status_code == 200
+    data = save_alerts.json()
+    assert data["webhook_configured"] is True
+    assert "SECRETTOKEN" not in (data["webhook_url_preview"] or "")
+    assert data["notify_on_restore_failure"] is False
+
+    # Updating other fields with blank webhook preserves stored webhook
+    keep_res = client.put(
+        "/api/alerts/settings",
+        headers=headers,
+        json={
+            "webhook_enabled": True,
+            "webhook_url": "",
+            "email_enabled": False,
+            "alert_email_to": "",
+            "notify_on_backup_failure": True,
+            "notify_on_restore_failure": True,
+            "notify_on_verify_failure": True,
+        },
+    )
+    assert keep_res.status_code == 200
+    assert keep_res.json()["webhook_configured"] is True
+
+    # Clear webhook explicitly
+    clr_res = client.put(
+        "/api/alerts/settings",
+        headers=headers,
+        json={"webhook_enabled": False, "clear_webhook": True},
+    )
+    assert clr_res.status_code == 200
+    assert clr_res.json()["webhook_configured"] is False
+
     # Delete profile cascades backups without FK errors
     with patch("app.services.backup_service.storage_service.delete_file"):
         del_res = client.delete(f"/api/profiles/{profile_id}", headers=headers)

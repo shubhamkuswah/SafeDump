@@ -23,37 +23,41 @@ SafeDump is a Docker-first backup and restore platform for teams who want reliab
 ### Backup Detail Drawer (SHA-256, Storage Key & TOC Validation)
 ![SafeDump Backup Detail Drawer](docs/screenshots/backup-detail.png)
 
+### Per-User Alert Settings (Webhooks, Email & Event Toggles)
+![SafeDump Alert Settings](docs/screenshots/settings.png)
+
 ---
 
 ## Features
 
 ### Implemented
-- **Multi-database backups & restores:** PostgreSQL **14–17 auto-version-matched** (`pg_dump`/`pg_restore`/`psql`), MySQL, and MariaDB (`mysqldump`/`mysql`)
-- **Automatic post-backup dry-run verification:** Per-profile **Auto-verify** (enabled by default) automatically validates SHA-256 checksum, decryption, decompression, and archive structure (`pg_restore --list` or SQL sanity check) right after every manual or scheduled backup, alerting on failure
+- **Multi-database backups & restores:** PostgreSQL **14–17 auto-version-matched** (`pg_dump`/`pg_restore`/`psql`), MySQL, MariaDB (`mysqldump`/`mysql`), and **MongoDB** (`mongodump`/`mongorestore` with mode-0600 password config & BSON archive header inspection)
+- **Automatic post-backup dry-run verification:** Per-profile **Auto-verify** (enabled by default) automatically validates SHA-256 checksum, decryption, decompression, and archive structure (`pg_restore --list`, SQL sanity check, or MongoDB BSON archive prelude) right after every manual or scheduled backup, alerting on failure
 - **S3-compatible storage:** Local MinIO via `cgr.dev/chainguard/minio` (default Docker profile) or AWS S3 / S3-compatible providers
 - **Streaming dump-level encryption:** Optional per-profile **AES-256-GCM** chunked authenticated encryption (`SFDENC01`, HKDF-SHA256 per-file keys, constant ~64 KiB RAM overhead, on-the-fly decrypted downloads with `?raw=true` option)
-- **Dry-run / test-restore verification:** One-click structural archive validation (`pg_restore --list` TOC parsing for PostgreSQL, streaming SQL structure & completion checks for MySQL/MariaDB), plus optional live scratch-DB test restore with table count check and safety guardrails
-- **Failure alerts:** Slack, Discord, and generic JSON webhooks (`ALERT_WEBHOOK_URL`) plus SMTP email (`SMTP_*` / `ALERT_EMAIL_TO`) triggered on backup, restore, verify, or dry-run failures — with a **Send Test Alert** button on the Dashboard
+- **Dry-run / test-restore verification:** One-click structural archive validation, plus optional live scratch-DB test restore with table/collection count checks and safety guardrails
+- **Per-user failure alerts (UI + `.env` fallback):** Configure Slack, Discord, or custom JSON webhooks (Fernet-encrypted at rest, masked previews) and email recipients per account in **Settings**, with per-event toggles (`backup`, `restore`, `verify/dry-run`) and **Send test alert**
 - **Streaming I/O & SHA-256 integrity:** Chunked gzip compression/decompression, streamed downloads, automatic SHA-256 checksum recorded on backup, and on-demand `Verify` (`POST /api/backups/{id}/verify`)
 - **Scheduled backups & retention:** Cron presets or custom expressions, pause/resume schedules, and daily automatic retention cleanup
 - **Credential security:** Fernet authenticated encryption for stored database credentials, transient encrypted restore passwords cleared after completion, and `MYSQL_PWD` env-based auth (no CLI password arguments)
 - **Web UI & REST API:** React + Vite 7 UI, JWT auth, server-side backup search/filtering/pagination, inline notes, profile cloning, connection testing, restore history, and authenticated system health monitoring
-- **Alembic migrations:** Versioned database migrations (`0001_initial_schema`, `0002_v030_features`) alongside zero-friction startup bootstrap
+- **Alembic migrations:** Versioned database migrations (`0001`–`0004`) alongside zero-friction startup bootstrap
 
 ### Roadmap
 - Dedicated background worker container (currently APScheduler runs in-process inside the API container)
 - Automated scheduled dry-run restores in ephemeral database containers
-- Per-user alert channel configuration in the UI
+- Redis / SQLite backup adapters
 
 ---
 
 ## Supported Databases
 
-| Database   | Status       |
-| ---------- | ------------ |
-| PostgreSQL | Supported    |
-| MySQL      | Supported    |
-| MariaDB    | Supported    |
+| Database   | Status                       |
+| ---------- | ---------------------------- |
+| PostgreSQL | Supported (14–17 auto-match) |
+| MySQL      | Supported                    |
+| MariaDB    | Supported                    |
+| MongoDB    | Supported                    |
 
 ---
 

@@ -69,5 +69,6 @@ export function dbLabel(type) {
   if (type === 'postgresql') return 'PG';
   if (type === 'mysql') return 'MySQL';
   if (type === 'mariadb') return 'MariaDB';
+  if (type === 'mongodb') return 'Mongo';
   return (type || '').toUpperCase();
 }

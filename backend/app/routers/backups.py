@@ -68,7 +68,10 @@ def perform_backup_task(backup_id: int) -> None:
             backup.error_message = str(e)
             backup.completed_at = datetime.now(timezone.utc)
             db.commit()
-            alert_service.send_alert(
+            alert_service.send_user_alert(
+                db=db,
+                user_id=profile.user_id,
+                event_kind="backup_failure",
                 title="Backup Failed",
                 message=f"Backup #{backup_id} failed for profile '{profile.name}'.",
                 details={
@@ -230,7 +233,14 @@ async def dry_run_restore_backup(
     if payload and payload.target_host and payload.target_database and payload.target_username:
         target = {
             "target_host": payload.target_host,
-            "target_port": payload.target_port or (5432 if profile.database_type.value == "postgresql" else 3306),
+            "target_port": payload.target_port
+            or (
+                5432
+                if profile.database_type.value == "postgresql"
+                else 27017
+                if profile.database_type.value == "mongodb"
+                else 3306
+            ),
             "target_database": payload.target_database,
             "target_username": payload.target_username,
             "target_password": payload.target_password or "",
@@ -246,7 +256,10 @@ async def dry_run_restore_backup(
         backup.dry_run_at = now
         backup.dry_run_details = json.dumps({"error": str(exc)[:500]})
         db.commit()
-        alert_service.send_alert(
+        alert_service.send_user_alert(
+            db=db,
+            user_id=profile.user_id,
+            event_kind="verify_failure",
             title="Dry-Run Restore Failed",
             message=f"Dry-run test restore failed for backup #{backup.id} ('{profile.name}').",
             details={
@@ -263,7 +276,10 @@ async def dry_run_restore_backup(
     db.commit()
 
     if not result["passed"]:
-        alert_service.send_alert(
+        alert_service.send_user_alert(
+            db=db,
+            user_id=profile.user_id,
+            event_kind="verify_failure",
             title="Dry-Run Restore Failed",
             message=f"Archive validation failed for backup #{backup.id} ('{profile.name}').",
             details={
@@ -314,7 +330,10 @@ async def verify_backup(
         backup.verified_at = now
         db.commit()
     else:
-        alert_service.send_alert(
+        alert_service.send_user_alert(
+            db=db,
+            user_id=current_user.id,
+            event_kind="verify_failure",
             title="Backup Verification Failed",
             message=f"Integrity check failed for backup #{backup.id}.",
             details={

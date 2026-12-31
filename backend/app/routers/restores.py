@@ -66,7 +66,10 @@ def perform_restore_task(restore_id: int) -> None:
             restore.status = RestoreStatus.FAILED
             restore.error_message = str(e)
             restore.completed_at = datetime.now(timezone.utc)
-            alert_service.send_alert(
+            alert_service.send_user_alert(
+                db=db,
+                user_id=profile.user_id,
+                event_kind="restore_failure",
                 title="Restore Failed",
                 message=f"Restore #{restore_id} failed for backup #{backup.id}.",
                 details={

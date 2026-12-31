@@ -16,6 +16,7 @@ from app.config import settings
 from app.models import Backup, BackupProfile, DatabaseType
 from app.services.alert_service import alert_service
 from app.services.encryption_service import encrypt_file
+from app.services.mongo_helper import detect_mongo_auth_source, mongo_password_config
 from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
 
 logger = logging.getLogger(__name__)
@@ -136,7 +137,12 @@ class BackupService:
         temp_dir = "/tmp/safedump_backups"
         os.makedirs(temp_dir, exist_ok=True)
 
-        ext = "dump" if profile.database_type == DatabaseType.POSTGRESQL else "sql"
+        if profile.database_type == DatabaseType.POSTGRESQL:
+            ext = "dump"
+        elif profile.database_type == DatabaseType.MONGODB:
+            ext = "archive"
+        else:
+            ext = "sql"
         raw_file = f"{temp_dir}/backup_{backup_id}_{timestamp}.{ext}"
         final_file = raw_file
         temp_files = [raw_file]
@@ -146,6 +152,8 @@ class BackupService:
                 self._backup_postgresql(profile, raw_file)
             elif profile.database_type in (DatabaseType.MYSQL, DatabaseType.MARIADB):
                 self._backup_mysql(profile, raw_file)
+            elif profile.database_type == DatabaseType.MONGODB:
+                self._backup_mongodb(profile, raw_file)
             else:
                 raise ValueError(f"Unsupported database type: {profile.database_type}")
 
@@ -264,6 +272,37 @@ class BackupService:
         if result.returncode != 0:
             raise RuntimeError(f"mysqldump failed: {result.stderr.strip()}")
 
+    def _backup_mongodb(self, profile: BackupProfile, output_file: str) -> None:
+        """Backup MongoDB database using mongodump --archive with mode-0600 password config."""
+        password = decrypt_password(profile.encrypted_password)
+        auth_source = "admin"
+        if profile.username:
+            auth_source, _ = detect_mongo_auth_source(
+                profile.host,
+                profile.port,
+                profile.database_name,
+                profile.username,
+                password,
+            )
+
+        cmd = [
+            "mongodump",
+            "--host", profile.host,
+            "--port", str(profile.port),
+            "--db", profile.database_name,
+            f"--archive={output_file}",
+        ]
+        if profile.username:
+            cmd.extend(["--username", profile.username, "--authenticationDatabase", auth_source])
+            with mongo_password_config(password) as cfg_path:
+                cmd.extend(["--config", cfg_path])
+                result = subprocess.run(cmd, capture_output=True, text=True)
+        else:
+            result = subprocess.run(cmd, capture_output=True, text=True)
+
+        if result.returncode != 0:
+            raise RuntimeError(f"mongodump failed: {result.stderr.strip()}")
+
     def create_backup_sync(self, db, backup: Backup, profile: BackupProfile) -> None:
         """Synchronous backup creation for the scheduler (updates backup record directly)."""
         from app.models import BackupStatus
@@ -291,7 +330,10 @@ class BackupService:
             backup.error_message = str(e)
             backup.completed_at = datetime.now(timezone.utc)
             db.commit()
-            alert_service.send_alert(
+            alert_service.send_user_alert(
+                db=db,
+                user_id=profile.user_id,
+                event_kind="backup_failure",
                 title="Scheduled Backup Failed",
                 message=f"Scheduled backup #{backup.id} failed for profile '{profile.name}'.",
                 details={

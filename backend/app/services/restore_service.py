@@ -14,6 +14,12 @@ from app.models import Backup, BackupProfile, DatabaseType
 from app.services.alert_service import alert_service
 from app.services.backup_service import compute_file_sha256, storage_service
 from app.services.encryption_service import decrypt_file
+from app.services.mongo_helper import (
+    count_mongo_collections,
+    detect_mongo_auth_source,
+    mongo_password_config,
+    parse_mongo_archive_summary,
+)
 from app.services.pg_client import detect_pg_server_major_version, select_pg_binary
 
 logger = logging.getLogger(__name__)
@@ -198,6 +204,16 @@ class RestoreService:
                     target_username,
                     target_password,
                 )
+            elif profile.database_type == DatabaseType.MONGODB:
+                self._restore_mongodb(
+                    active_file,
+                    profile.database_name,
+                    target_host,
+                    target_port,
+                    target_database,
+                    target_username,
+                    target_password,
+                )
             else:
                 raise ValueError(f"Unsupported database type: {profile.database_type}")
         finally:
@@ -266,6 +282,19 @@ class RestoreService:
                         "summary": summary,
                         "message": "SQL dump appears empty or incomplete (no tables or completion marker found).",
                     }
+            elif profile.database_type == DatabaseType.MONGODB:
+                summary = parse_mongo_archive_summary(active_file)
+                if not summary.get("valid"):
+                    return {
+                        "passed": False,
+                        "mode": mode,
+                        "checksum_verified": checksum_verified,
+                        "encrypted": encrypted,
+                        "table_count": None,
+                        "summary": summary,
+                        "message": f"Archive validation failed: {summary.get('error', 'invalid archive')}",
+                    }
+                table_count = int(summary["collections"])
             else:
                 raise ValueError(f"Unsupported database type: {profile.database_type}")
 
@@ -280,6 +309,23 @@ class RestoreService:
                         target["target_password"],
                     )
                     live_tables = self._count_postgres_tables(target)
+                elif profile.database_type == DatabaseType.MONGODB:
+                    self._restore_mongodb(
+                        active_file,
+                        profile.database_name,
+                        target["target_host"],
+                        target["target_port"],
+                        target["target_database"],
+                        target["target_username"],
+                        target["target_password"],
+                    )
+                    live_tables = count_mongo_collections(
+                        target["target_host"],
+                        target["target_port"],
+                        target["target_database"],
+                        target["target_username"],
+                        target["target_password"],
+                    )
                 else:
                     self._restore_mysql(
                         active_file,
@@ -337,7 +383,10 @@ class RestoreService:
             db.commit()
 
             if not result["passed"]:
-                alert_service.send_alert(
+                alert_service.send_user_alert(
+                    db=db,
+                    user_id=profile.user_id,
+                    event_kind="verify_failure",
                     title="Auto Dry-Run Verification Failed",
                     message=f"Automatic post-backup check failed for backup #{backup.id} ('{profile.name}').",
                     details={
@@ -352,7 +401,10 @@ class RestoreService:
             backup.dry_run_at = now
             backup.dry_run_details = json.dumps({"error": str(exc)[:500]})
             db.commit()
-            alert_service.send_alert(
+            alert_service.send_user_alert(
+                db=db,
+                user_id=profile.user_id,
+                event_kind="verify_failure",
                 title="Auto Dry-Run Verification Failed",
                 message=f"Automatic post-backup check errored for backup #{backup.id} ('{profile.name}').",
                 details={
@@ -487,6 +539,41 @@ class RestoreService:
 
         if result.returncode != 0:
             raise RuntimeError(f"mysql restore failed: {result.stderr.strip()}")
+
+    def _restore_mongodb(
+        self,
+        archive_file: str,
+        source_database: str,
+        host: str,
+        port: int,
+        target_database: str,
+        username: str,
+        password: str,
+    ) -> None:
+        """Restore MongoDB archive via mongorestore with namespace remapping & mode-0600 config."""
+        auth_source = "admin"
+        if username:
+            auth_source, _ = detect_mongo_auth_source(host, port, target_database, username, password)
+
+        cmd = [
+            "mongorestore",
+            "--host", host,
+            "--port", str(port),
+            "--drop",
+            f"--archive={archive_file}",
+            f"--nsFrom={source_database}.*",
+            f"--nsTo={target_database}.*",
+        ]
+        if username:
+            cmd.extend(["--username", username, "--authenticationDatabase", auth_source])
+            with mongo_password_config(password) as cfg_path:
+                cmd.extend(["--config", cfg_path])
+                result = subprocess.run(cmd, capture_output=True, text=True)
+        else:
+            result = subprocess.run(cmd, capture_output=True, text=True)
+
+        if result.returncode != 0:
+            raise RuntimeError(f"mongorestore failed: {result.stderr.strip()}")
 
 
 restore_service = RestoreService()

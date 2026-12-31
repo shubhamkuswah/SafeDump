@@ -19,6 +19,7 @@ class DatabaseType(str, Enum):
     POSTGRESQL = "postgresql"
     MYSQL = "mysql"
     MARIADB = "mariadb"
+    MONGODB = "mongodb"
 
 
 class BackupStatus(str, Enum):
@@ -177,6 +178,32 @@ class AlertTestResponse(BaseModel):
     configured: bool
     results: dict
     message: str
+
+
+class UserAlertSettingsResponse(BaseModel):
+    webhook_enabled: bool = False
+    webhook_configured: bool = False
+    webhook_url_preview: Optional[str] = None
+    webhook_type: Optional[str] = None
+    email_enabled: bool = False
+    alert_email_to: str = ""
+    smtp_server_configured: bool = False
+    notify_on_backup_failure: bool = True
+    notify_on_restore_failure: bool = True
+    notify_on_verify_failure: bool = True
+    using_env_webhook_fallback: bool = False
+    using_env_email_fallback: bool = False
+
+
+class UserAlertSettingsUpdate(BaseModel):
+    webhook_enabled: bool = False
+    webhook_url: Optional[str] = Field(default=None, max_length=1024)
+    clear_webhook: bool = False
+    email_enabled: bool = False
+    alert_email_to: str = Field(default="", max_length=500)
+    notify_on_backup_failure: bool = True
+    notify_on_restore_failure: bool = True
+    notify_on_verify_failure: bool = True
 
 
 class BackupResponse(BaseModel):

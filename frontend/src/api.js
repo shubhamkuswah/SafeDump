@@ -78,6 +78,8 @@ export const createRestore = (data) => api.post('/api/restores', data);
 // Dashboard, Alerts & Health
 export const getDashboardStats = () => api.get('/api/dashboard/stats');
 export const getAlertStatus = () => api.get('/api/alerts/status');
+export const getAlertSettings = () => api.get('/api/alerts/settings');
+export const updateAlertSettings = (data) => api.put('/api/alerts/settings', data);
 export const sendTestAlert = () => api.post('/api/alerts/test');
 export const getSystemHealth = () => api.get('/api/health');
 

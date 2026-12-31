@@ -15,6 +15,7 @@ class DatabaseType(str, enum.Enum):
     POSTGRESQL = "postgresql"
     MYSQL = "mysql"
     MARIADB = "mariadb"
+    MONGODB = "mongodb"
 
 
 class BackupStatus(str, enum.Enum):
@@ -55,6 +56,29 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    alert_settings = relationship(
+        "UserAlertSettings",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+
+class UserAlertSettings(Base):
+    __tablename__ = "user_alert_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), unique=True, nullable=False)
+    webhook_enabled = Column(Boolean, default=False)
+    webhook_url_encrypted = Column(String, nullable=True)
+    email_enabled = Column(Boolean, default=False)
+    alert_email_to = Column(String, nullable=True)  # Comma-separated recipients
+    notify_on_backup_failure = Column(Boolean, default=True)
+    notify_on_restore_failure = Column(Boolean, default=True)
+    notify_on_verify_failure = Column(Boolean, default=True)
+    updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
+
+    user = relationship("User", back_populates="alert_settings")
 
 
 class BackupProfile(Base):

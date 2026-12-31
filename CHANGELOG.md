@@ -4,6 +4,12 @@ All notable changes to SafeDump will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.0] - 2026-12-31
+
+### Added
+- **MongoDB support (`mongodump` / `mongorestore` / `pymongo`):** Copied `mongodump` and `mongorestore` from official `mongo:8` in `backend/Dockerfile`, added `mongo_helper.py` with mode-0600 temporary YAML password configs (no CLI passwords), `authSource` auto-fallback, BSON archive prelude validation (`parse_mongo_archive_summary`), namespace-remapped restores (`--nsFrom`/`--nsTo`), live scratch-DB dry-run collection counts, and MongoDB support across the UI (`Mongo` chip, default port `27017`).
+- **Per-user alert settings in the UI (`/settings`):** Added `user_alert_settings` table (Alembic revision `0004_mongodb_and_user_alerts`), Fernet-encrypted webhook URLs with masked previews, email recipient overrides (with global `.env` fallback), per-event trigger toggles (`backup_failure`, `restore_failure`, `verify_failure`), `GET/PUT /api/alerts/settings`, and a new **Alert Settings** page + sidebar link.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
